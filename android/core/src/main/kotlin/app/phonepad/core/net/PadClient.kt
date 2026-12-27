@@ -11,8 +11,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
-private const val IDLE_MS = 3000
-private const val PING_MS = 1000L
+private const val CONNECT_MS = 1500
+private const val PAIR_CONNECT_MS = 3000
+private const val PING_MS = 500L
 
 /** The phone's side of one PC connection. Safe to call from any thread. */
 class PadClient(
@@ -23,6 +24,9 @@ class PadClient(
         val sent = ConcurrentHashMap<Long, Long>()
         val trips = ArrayDeque<Long>()
     }
+
+    /** Called, on a background thread, when a connection is lost without [close] having been asked. */
+    @Volatile var onDropped: (Throwable) -> Unit = {}
 
     @Volatile private var live: Live? = null
     private val _connected = MutableStateFlow(false)
@@ -39,7 +43,7 @@ class PadClient(
     suspend fun connect(host: Host, paired: Paired): Result<Unit> = attempt {
         close()
         withContext(Dispatchers.IO) {
-            val connection = open(host.address, host.port, paired.fp, IDLE_MS)
+            val connection = open(host.address, host.port, paired.fp, CONNECT_MS)
             try {
                 connection.write(Msg.Hello(Protocol.VERSION, paired.deviceId, paired.token))
                 when (val reply = connection.read()) {
@@ -67,7 +71,7 @@ class PadClient(
         close()
         val caller = currentCoroutineContext().minusKey(Job)
         withContext(Dispatchers.IO) {
-            val connection = open(host.address, host.port, host.fp, IDLE_MS)
+            val connection = open(host.address, host.port, host.fp, PAIR_CONNECT_MS)
             try {
                 coroutineScope {
                     val np = ByteArray(32).also { SecureRandom().nextBytes(it) }
@@ -95,7 +99,7 @@ class PadClient(
                             delay(PING_MS)
                             try {
                                 connection.write(Msg.Ping(pingIds.incrementAndGet()))
-                            } catch (_: IOException) {
+                            } catch (e: IOException) {
                                 break
                             }
                         }
@@ -124,7 +128,7 @@ class PadClient(
     }
 
     fun close() {
-        live?.let(::drop)
+        live?.let { drop(it) }
     }
 
     private fun awaitToken(connection: Link): String {
@@ -141,7 +145,7 @@ class PadClient(
     private fun start(connection: Link) {
         val session = Live(connection)
         synchronized(this) {
-            live?.let(::drop)
+            live?.let { drop(it) }
             live = session
             _connected.value = true
         }
@@ -150,8 +154,8 @@ class PadClient(
                 while (true) connection.write(session.queue.take() ?: break)
                 // close() drains what was queued, button releases included, before the socket goes.
                 connection.close()
-            } catch (_: IOException) {
-                drop(session)
+            } catch (e: IOException) {
+                drop(session, e)
                 connection.close()
             }
         }
@@ -165,8 +169,8 @@ class PadClient(
                         else -> Unit
                     }
                 }
-            } catch (_: IOException) {
-                drop(session)
+            } catch (e: IOException) {
+                drop(session, e)
                 connection.close()
             }
         }
@@ -187,7 +191,7 @@ class PadClient(
         _rttMs.value = session.trips.sorted()[session.trips.size / 2]
     }
 
-    private fun drop(session: Live) {
+    private fun drop(session: Live, cause: Throwable? = null) {
         synchronized(this) {
             if (live !== session) return
             live = null
@@ -195,6 +199,7 @@ class PadClient(
             _rttMs.value = null
         }
         session.queue.close()
+        if (cause != null) onDropped(cause)
     }
 
     private suspend fun <T> attempt(block: suspend () -> T): Result<T> = try {

@@ -18,12 +18,13 @@ public sealed class Server
     private int _unauthenticated;
 
     public Server(X509Certificate2 cert, DeviceStore store, IPairingUi ui, InputTranslator translator,
-        string pcName, int port = Ports.Tcp, SessionTimeouts? timeouts = null, Func<Config>? config = null)
+        string pcName, int port = Ports.Tcp, SessionTimeouts? timeouts = null, Func<Config>? config = null,
+        Action<string>? log = null)
     {
         _cert = cert;
         _port = port;
         _context = new SessionContext(Certificates.Fingerprint(cert), store, ui, translator, pcName,
-            timeouts ?? SessionTimeouts.Default, new SemaphoreSlim(1), config, PromoteAsync, Ended);
+            timeouts ?? SessionTimeouts.Default, new SemaphoreSlim(1), config, log ?? (_ => { }), PromoteAsync, Ended);
     }
 
     public int BoundPort { get; private set; }

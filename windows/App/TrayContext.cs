@@ -10,6 +10,7 @@ internal sealed class TrayContext : ApplicationContext
     private static string SettingsPath => Path.Combine(Data, "settings.json");
 
     private readonly Control _ui = new();
+    private readonly FileLog _log = new(Path.Combine(Data, "log.txt"));
     private readonly CancellationTokenSource _stop = new();
     private readonly NotifyIcon _icon;
     private readonly ToolStripMenuItem _status = new("연결된 기기 없음") { Enabled = false };
@@ -33,8 +34,9 @@ internal sealed class TrayContext : ApplicationContext
         _pairing = new PairingUi(_ui);
         _translator = new InputTranslator(new SendInputSink(), () => _settings.Translator);
         _server = new Server(cert, _store, _pairing, _translator, Environment.MachineName,
-            config: () => new Config(_settings.Orientation));
+            config: () => new Config(_settings.Orientation), log: _log.Write);
         _server.ConnectedDeviceChanged += name => _ui.BeginInvoke(() => ShowStatus(name));
+        _log.Write("PC 프로그램 시작");
         _running =
         [
             _server.RunAsync(_stop.Token),
@@ -47,6 +49,7 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add("새 기기 페어링", null, (_, _) => _pairing.OpenPairing());
         menu.Items.Add("등록 기기", null, (_, _) => Show(ref _devices, () => Dialogs.Devices(_store, _server)));
         menu.Items.Add("설정", null, (_, _) => ShowSettings());
+        menu.Items.Add("연결 기록 열기", null, (_, _) => OpenLog());
         menu.Items.Add("방화벽 허용 다시 설정", null, (_, _) => AddFirewallRules());
         if (!Environment.IsPrivilegedProcess)
             menu.Items.Add("관리자로 다시 시작", null, (_, _) => { if (SystemSetup.RestartElevated()) Exit(); });
@@ -101,6 +104,12 @@ internal sealed class TrayContext : ApplicationContext
     }
 
     private void ShowSettings() => Show(ref _options, () => Dialogs.Settings(_settings, Save));
+
+    private void OpenLog()
+    {
+        if (!File.Exists(_log.Path)) _log.Write("기록 시작");
+        System.Diagnostics.Process.Start("notepad.exe", $"\"{_log.Path}\"");
+    }
 
     private void Save(TranslatorSettings translator, string orientation, bool autoStart)
     {

@@ -365,3 +365,101 @@ public sealed class ConfigPushTests
         File.Delete(path);
     }
 }
+
+public sealed class ShortOutageTests : IAsyncLifetime
+{
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"pp-{Guid.NewGuid():N}.json");
+    private readonly FakeSink _sink = new();
+    private readonly CancellationTokenSource _stop = new();
+    private readonly List<string> _log = new();
+    private Server _server = null!;
+    private Task _run = null!;
+    private string _token = "";
+
+    public Task InitializeAsync()
+    {
+        var store = new DeviceStore(_path);
+        _token = store.Issue("d-1", "Pixel");
+        _server = new Server(Certificates.Load(Certificates.CreatePfx()), store, new FakeUi(),
+            new InputTranslator(_sink, () => TranslatorSettings.Default), "PC", 0,
+            new SessionTimeouts(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(2500),
+                TimeSpan.FromMilliseconds(400)),
+            log: line => { lock (_log) _log.Add(line); });
+        _run = _server.RunAsync(_stop.Token);
+        return Task.CompletedTask;
+    }
+
+    public async Task DisposeAsync()
+    {
+        _stop.Cancel();
+        await _run;
+        File.Delete(_path);
+    }
+
+    private string Log() { lock (_log) return string.Join("\n", _log); }
+
+    private async Task<Client> Authed()
+    {
+        var c = await Client.Connect(_server.BoundPort);
+        await c.Send(new Hello(1, "d-1", _token));
+        Assert.Equal(new Welcome("PC"), await c.Read());
+        return c;
+    }
+
+    private async Task Until(Func<bool> condition)
+    {
+        for (var i = 0; i < 300 && !condition(); i++) await Task.Delay(20);
+        Assert.True(condition(), string.Join(", ", _sink.Calls) + " | " + Log());
+    }
+
+    [Fact]
+    public async Task ShortSilenceReleasesButtonsButKeepsTheConnection()
+    {
+        using var c = await Authed();
+        await c.Send(new Btn("left", true));
+        await Until(() => _sink.Calls.Contains("button Left up"));
+        await c.Send(new Ping(1));
+        Assert.Equal(new Pong(1), await c.Read());
+        await c.Send(new Btn("left", true));
+        await Until(() => _sink.Calls.Count(x => x == "button Left down") == 2);
+    }
+
+    [Fact]
+    public async Task PingsKeepAHeldButtonDown()
+    {
+        using var c = await Authed();
+        await c.Send(new Btn("left", true));
+        for (var i = 0; i < 8; i++)
+        {
+            await Task.Delay(100);
+            await c.Send(new Ping(i));
+            Assert.Equal(new Pong(i), await c.Read());
+        }
+        Assert.DoesNotContain("button Left up", _sink.Calls);
+    }
+
+    [Fact]
+    public async Task LogSaysThePhoneClosed()
+    {
+        var c = await Authed();
+        c.Dispose();
+        await Until(() => Log().Contains("끊김: Pixel"));
+        Assert.Contains("연결됨: Pixel", Log());
+        Assert.Contains("폰", Log());
+    }
+
+    [Fact]
+    public async Task LogSaysWhenTheLineWentSilent()
+    {
+        using var c = await Authed();
+        await Until(() => Log().Contains("응답 없음"));
+    }
+
+    [Fact]
+    public async Task LogSaysWhenAMessageWasInvalid()
+    {
+        using var c = await Authed();
+        await c.Raw("{nope\n");
+        await Until(() => Log().Contains("잘못된 메시지"));
+    }
+}

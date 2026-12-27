@@ -115,6 +115,10 @@ fun SettingsScreen(model: PadModel, close: () -> Unit) {
             TextButton(onClick = { model.forget(); close() }) { Text("이 PC 삭제") }
         }
         Button(onClick = close) { Text("닫기") }
+
+        Text("연결 기록", Modifier.padding(top = 24.dp, bottom = 8.dp), style = MaterialTheme.typography.titleMedium)
+        if (model.history.isEmpty()) Text("아직 없습니다.")
+        for (line in model.history) Text(line, style = MaterialTheme.typography.bodySmall)
     }
 }
 

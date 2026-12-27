@@ -42,6 +42,13 @@ class Prefs(context: Context) {
             edit.apply()
         }
 
+    /** Recent connection events, newest first. */
+    var history: List<String>
+        get() = store.getString("history", "")!!.lines().filter { it.isNotEmpty() }
+        set(value) {
+            store.edit().putString("history", value.take(20).joinToString("\n")).apply()
+        }
+
     var gestures: GestureConfig
         get() = GestureConfig(store.getBoolean("tapToClick", true))
         set(value) {

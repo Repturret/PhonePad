@@ -16,15 +16,16 @@ public interface IPairingUi
 /// <param name="Auth">Time allowed for the first message.</param>
 /// <param name="Pairing">Time allowed for a whole pairing.</param>
 /// <param name="Idle">Silence after which the connection counts as lost.</param>
-public sealed record SessionTimeouts(TimeSpan Auth, TimeSpan Pairing, TimeSpan Idle)
+/// <param name="Release">Silence after which held buttons are let go, while the connection stays.</param>
+public sealed record SessionTimeouts(TimeSpan Auth, TimeSpan Pairing, TimeSpan Idle, TimeSpan? Release = null)
 {
     public static SessionTimeouts Default { get; } =
-        new(TimeSpan.FromSeconds(5), TimeSpan.FromMinutes(2), TimeSpan.FromSeconds(3));
+        new(TimeSpan.FromSeconds(5), TimeSpan.FromMinutes(2), TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(1.5));
 }
 
 internal sealed record SessionContext(
     byte[] CertFp, DeviceStore Store, IPairingUi Ui, InputTranslator Translator,
-    string PcName, SessionTimeouts Timeouts, SemaphoreSlim PairingSlot, Func<Config>? Config,
+    string PcName, SessionTimeouts Timeouts, SemaphoreSlim PairingSlot, Func<Config>? Config, Action<string> Log,
     Func<Session, Task> Promote, Action<Session> Ended);
 
 /// <summary>One connection, from first message to disconnect.</summary>
@@ -45,29 +46,53 @@ internal sealed class Session(Stream stream, SessionContext context)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _cancel.Token);
         var authenticated = false;
+        var reason = "폰이 연결을 닫음";
         try
         {
             authenticated = await AuthenticateAsync(linked.Token);
             if (!authenticated) return;
-            while (await ReadAsync(context.Timeouts.Idle, linked.Token) is { } message)
-            {
-                linked.Token.ThrowIfCancellationRequested();
-                if (message is Ping ping) await SendAsync(new Pong(ping.Id), linked.Token);
-                else context.Translator.Apply(message);
-            }
+            context.Log($"연결됨: {DeviceName}");
+            await ServeAsync(linked.Token);
         }
-        catch (Exception e) when (e is ProtocolException or IOException or OperationCanceledException or ObjectDisposedException)
+        catch (ProtocolException e)
         {
-            // Every one of these ends the connection the same way.
+            reason = $"잘못된 메시지 ({e.Message})";
+        }
+        catch (OperationCanceledException)
+        {
+            reason = ct.IsCancellationRequested ? "PC 프로그램 종료"
+                : _cancel.IsCancellationRequested ? "다른 연결로 교체되었거나 등록이 삭제됨"
+                : $"{context.Timeouts.Idle.TotalSeconds:0.#}초 동안 응답 없음";
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException)
+        {
+            reason = $"네트워크 오류 ({e.Message})";
         }
         finally
         {
             if (authenticated)
             {
+                context.Log($"끊김: {DeviceName} - {reason}");
                 context.Translator.ReleaseAll();
                 context.Ended(this);
             }
             _done.TrySetResult();
+        }
+    }
+
+    private async Task ServeAsync(CancellationToken ct)
+    {
+        // A short outage must not leave a button stuck, nor cost the whole connection. Disposing
+        // the timer waits for a running callback, so it cannot release a successor's buttons.
+        await using var silence = new Timer(_ => context.Translator.ReleaseAll());
+        var release = context.Timeouts.Release ?? Timeout.InfiniteTimeSpan;
+        while (true)
+        {
+            silence.Change(release, Timeout.InfiniteTimeSpan);
+            if (await ReadAsync(context.Timeouts.Idle, ct) is not { } message) return;
+            ct.ThrowIfCancellationRequested();
+            if (message is Ping ping) await SendAsync(new Pong(ping.Id), ct);
+            else context.Translator.Apply(message);
         }
     }
 
@@ -147,6 +172,7 @@ internal sealed class Session(Stream stream, SessionContext context)
             if (challenged && !finished)
             {
                 context.Ui.ClosePairing();
+                context.Log("페어링 중단");
                 context.Ui.PairingAborted();
             }
             context.PairingSlot.Release();

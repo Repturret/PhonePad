@@ -12,6 +12,9 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
 
+/** Silence after which an established connection counts as lost; the PC uses the same figure. */
+private const val IDLE_MS = 8000
+
 /** What [PadClient] needs from a connection. No call here may be made on an Android UI thread. */
 interface Link {
     val fingerprint: String
@@ -77,6 +80,7 @@ internal class Connection private constructor(
                 plain.soTimeout = timeoutMs
                 val socket = context.socketFactory.createSocket(plain, address, port, true) as SSLSocket
                 socket.startHandshake()
+                plain.soTimeout = IDLE_MS
                 return Connection(socket, seen)
             } catch (e: IOException) {
                 plain.close()

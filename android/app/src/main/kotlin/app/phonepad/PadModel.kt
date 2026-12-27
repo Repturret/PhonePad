@@ -1,6 +1,8 @@
 package app.phonepad
 
 import android.app.Application
+import android.content.Context
+import android.net.wifi.WifiManager
 import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,17 +23,30 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.net.SocketTimeoutException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class PadModel(application: Application) : AndroidViewModel(application) {
     private val prefs = Prefs(application)
     private val client = PadClient()
     private var reconnecting: Job? = null
     private var pairing: Job? = null
+    // Wi-Fi power saving delays packets by tens of milliseconds or more; hold it off while on screen.
+    private val wifiLock = (application.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+        .createWifiLock(
+            if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            else @Suppress("DEPRECATION") WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+            "phonepad",
+        ).apply { setReferenceCounted(false) }
 
     val connected = client.connected
     val rttMs = client.rttMs
 
     var paired by mutableStateOf(prefs.paired)
+        private set
+    var history by mutableStateOf(prefs.history)
         private set
     var orientation by mutableStateOf(prefs.orientation)
         private set
@@ -49,6 +64,14 @@ class PadModel(application: Application) : AndroidViewModel(application) {
     private var answer: CompletableDeferred<Boolean>? = null
 
     init {
+        client.onDropped = { cause ->
+            viewModelScope.launch {
+                record(
+                    if (cause is SocketTimeoutException) "끊김: 8초 동안 응답 없음"
+                    else "끊김: 네트워크 오류 (${cause.message ?: cause.javaClass.simpleName})",
+                )
+            }
+        }
         viewModelScope.launch {
             client.orientation.filterNotNull().collect {
                 prefs.orientation = it
@@ -58,6 +81,7 @@ class PadModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun start() {
+        wifiLock.acquire()
         val target = paired ?: return search()
         reconnecting?.cancel()
         reconnecting = viewModelScope.launch {
@@ -71,6 +95,7 @@ class PadModel(application: Application) : AndroidViewModel(application) {
                 onConnected = { host ->
                     current = current.copy(lastAddress = host.address)
                     prefs.paired = current
+                    record("연결됨: ${host.address}")
                     message = null
                 },
             ).run(target)
@@ -83,9 +108,16 @@ class PadModel(application: Application) : AndroidViewModel(application) {
         reconnecting?.cancel()
         pairing?.cancel()
         client.close()
+        if (wifiLock.isHeld) wifiLock.release()
     }
 
     fun send(actions: List<Action>) = actions.forEach(client::send)
+
+    private fun record(event: String) {
+        val time = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+        history = (listOf("$time  $event") + history).take(20)
+        prefs.history = history
+    }
 
     fun search() {
         if (searching) return
