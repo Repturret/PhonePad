@@ -25,7 +25,7 @@ public sealed record SessionTimeouts(TimeSpan Auth, TimeSpan Pairing, TimeSpan I
 
 internal sealed record SessionContext(
     byte[] CertFp, DeviceStore Store, IPairingUi Ui, InputTranslator Translator,
-    string PcName, SessionTimeouts Timeouts, SemaphoreSlim PairingSlot, Func<Config>? Config, Action<string> Log,
+    string PcName, SessionTimeouts Timeouts, SemaphoreSlim PairingSlot, Func<Config>? Config, Action<string> Log, Func<bool> TapToClick,
     Func<Session, Task> Promote, Action<Session> Ended);
 
 /// <summary>One connection, from first message to disconnect.</summary>
@@ -82,17 +82,52 @@ internal sealed class Session(Stream stream, SessionContext context)
 
     private async Task ServeAsync(CancellationToken ct)
     {
-        // A short outage must not leave a button stuck, nor cost the whole connection. Disposing
-        // the timer waits for a running callback, so it cannot release a successor's buttons.
-        await using var silence = new Timer(_ => context.Translator.ReleaseAll());
+        var recognizer = new GestureRecognizer(context.TapToClick);
+        var gate = new object();
+        void Run(IEnumerable<InputAction> actions)
+        {
+            foreach (var action in actions) context.Translator.Apply(action);
+        }
+
+        // Disposing a timer waits for a running callback, so neither can touch a successor's buttons.
+        // The phone sends nothing while a tapped button waits to come up, so that has its own timer.
+        await using var tap = new Timer(_ =>
+        {
+            lock (gate)
+                if (recognizer.PendingReleaseAt is { } due) Run(recognizer.OnTick(due));
+        });
+        // A short outage must not leave a button stuck, nor cost the whole connection.
+        await using var silence = new Timer(_ =>
+        {
+            lock (gate)
+            {
+                Run(recognizer.Cancel());
+                context.Translator.ReleaseAll();
+            }
+        });
         var release = context.Timeouts.Release ?? Timeout.InfiniteTimeSpan;
         while (true)
         {
             silence.Change(release, Timeout.InfiniteTimeSpan);
             if (await ReadAsync(context.Timeouts.Idle, ct) is not { } message) return;
             ct.ThrowIfCancellationRequested();
-            if (message is Ping ping) await SendAsync(new Pong(ping.Id), ct);
-            else context.Translator.Apply(message);
+            switch (message)
+            {
+                case Ping ping:
+                    await SendAsync(new Pong(ping.Id), ct);
+                    break;
+                case Touch touch:
+                    lock (gate)
+                    {
+                        Run(recognizer.OnFrame(touch.Time, touch.Fingers));
+                        if (recognizer.PendingReleaseAt is { } due)
+                            tap.Change(Math.Max(0, due - touch.Time), Timeout.Infinite);
+                    }
+                    break;
+                case TouchCancel:
+                    lock (gate) Run(recognizer.Cancel());
+                    break;
+            }
         }
     }
 

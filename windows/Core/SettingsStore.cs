@@ -3,7 +3,8 @@ using System.Text.Json;
 namespace PhonePad;
 
 /// <param name="FirewallRuleFor">Executable path the firewall rule was last added for.</param>
-public sealed record AppSettings(TranslatorSettings Translator, string? FirewallRuleFor, string Orientation = "auto")
+public sealed record AppSettings(
+    TranslatorSettings Translator, string? FirewallRuleFor, string Orientation = "auto", bool TapToClick = true)
 {
     public static AppSettings Default { get; } = new(TranslatorSettings.Default, null);
 }

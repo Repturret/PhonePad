@@ -17,11 +17,11 @@ public class CodecTests
     public void EverySampleLineRoundTrips()
     {
         var lines = File.ReadAllLines(Repo.Protocol("messages.jsonl")).Where(l => l.Length > 0).ToArray();
-        Assert.True(lines.Length >= 18);
+        Assert.True(lines.Length >= 16);
         foreach (var line in lines)
         {
             var back = Codec.Encode(Codec.Decode(line));
-            Assert.True(JsonNode.DeepEquals(JsonNode.Parse(line), JsonNode.Parse(back)), $"{line} -> {back}");
+            if (!JsonNode.DeepEquals(JsonNode.Parse(line), JsonNode.Parse(back))) Assert.Fail($"{line} -> {back}");
             Assert.DoesNotContain('\n', back);
         }
     }
@@ -31,12 +31,13 @@ public class CodecTests
     [InlineData("null")]
     [InlineData("""{"dx":1,"dy":1}""")]
     [InlineData("""{"t":"nope"}""")]
-    [InlineData("""{"t":"move","dx":"a","dy":0}""")]
-    [InlineData("""{"t":"move","dx":1e999,"dy":0}""")]
-    [InlineData("""{"t":"move","dx":1}""")]
+    [InlineData("""{"t":"move","dx":1,"dy":1}""")]
+    [InlineData("""{"t":"touch","time":1,"w":1,"h":1}""")]
+    [InlineData("""{"t":"touch","time":1,"fingers":[null],"w":1,"h":1}""")]
+    [InlineData("""{"t":"touch","time":1,"fingers":[{"id":1,"x":1e999,"y":0}],"w":1,"h":1}""")]
+    [InlineData("""{"t":"touch","time":1,"fingers":[{"id":1,"x":0,"y":0},{"id":1,"x":1,"y":1}],"w":1,"h":1}""")]
+    [InlineData("""{"t":"touch","time":-1,"fingers":[],"w":1,"h":1}""")]
     [InlineData("""{"t":"hello","v":1,"deviceId":"d","token":null}""")]
-    [InlineData("""{"t":"btn","b":"middle","down":true}""")]
-    [InlineData("""{"t":"swipe","dir":"north"}""")]
     public void BadLinesThrow(string line) => Assert.Throws<ProtocolException>(() => Codec.Decode(line));
 
     [Fact]

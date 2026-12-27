@@ -1,7 +1,6 @@
 package app.phonepad.data
 
 import android.content.Context
-import app.phonepad.core.gesture.GestureConfig
 import app.phonepad.core.net.Paired
 import java.util.UUID
 
@@ -47,11 +46,5 @@ class Prefs(context: Context) {
         get() = store.getString("history", "")!!.lines().filter { it.isNotEmpty() }
         set(value) {
             store.edit().putString("history", value.take(20).joinToString("\n")).apply()
-        }
-
-    var gestures: GestureConfig
-        get() = GestureConfig(store.getBoolean("tapToClick", true))
-        set(value) {
-            store.edit().putBoolean("tapToClick", value.tapToClick).apply()
         }
 }

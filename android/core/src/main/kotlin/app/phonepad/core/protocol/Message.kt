@@ -1,11 +1,14 @@
 package app.phonepad.core.protocol
 
-import app.phonepad.core.gesture.Action
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+/** A finger on the pad, in dp. */
+@Serializable
+data class Finger(val id: Int, val x: Double, val y: Double)
+
 object Protocol {
-    const val VERSION = 1
+    const val VERSION = 2
     const val TCP_PORT = 47801
     const val UDP_PORT = 47800
     const val MAX_LINE_BYTES = 4096
@@ -24,22 +27,11 @@ sealed interface Msg {
     @Serializable @SerialName("pairConfirm") data object PairConfirm : Msg
     @Serializable @SerialName("paired") data class Paired(val token: String) : Msg
     @Serializable @SerialName("error") data class Error(val code: String) : Msg
-    @Serializable @SerialName("move") data class Move(val dx: Double, val dy: Double) : Msg
-    @Serializable @SerialName("scroll") data class Scroll(val dx: Double, val dy: Double) : Msg
-    @Serializable @SerialName("zoom") data class Zoom(val d: Double) : Msg
-    @Serializable @SerialName("zoomEnd") data object ZoomEnd : Msg
-    @Serializable @SerialName("btn") data class Btn(val b: String, val down: Boolean) : Msg
-    @Serializable @SerialName("swipe") data class Swipe(val dir: String) : Msg
+    /** Every finger down at [time] (the phone clock in ms); [w] and [h] are the pad size in dp. */
+    @Serializable @SerialName("touch")
+    data class Touch(val time: Long, val fingers: List<Finger>, val w: Double, val h: Double) : Msg
+    @Serializable @SerialName("touchCancel") data object TouchCancel : Msg
     @Serializable @SerialName("ping") data class Ping(val id: Long) : Msg
     @Serializable @SerialName("pong") data class Pong(val id: Long) : Msg
     @Serializable @SerialName("config") data class Config(val orientation: String) : Msg
-}
-
-fun Action.toMsg(): Msg = when (this) {
-    is Action.Move -> Msg.Move(dx.toDouble(), dy.toDouble())
-    is Action.Scroll -> Msg.Scroll(dx.toDouble(), dy.toDouble())
-    is Action.Zoom -> Msg.Zoom(d.toDouble())
-    Action.ZoomEnd -> Msg.ZoomEnd
-    is Action.Button -> Msg.Btn(button.name.lowercase(), down)
-    is Action.Swipe -> Msg.Swipe(dir.name.lowercase())
 }

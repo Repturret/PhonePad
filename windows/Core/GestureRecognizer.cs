@@ -1,0 +1,309 @@
+namespace PhonePad;
+
+/// <summary>
+/// Turns the phone's touch frames into actions. Call <see cref="OnFrame"/> with every finger currently
+/// down (none when the last one lifts) and <see cref="OnTick"/> once <see cref="PendingReleaseAt"/> is
+/// reached. Times are the phone's clock, so network delay cannot turn a tap into a drag. Not thread-safe.
+/// </summary>
+public sealed class GestureRecognizer(Func<bool> tapToClick)
+{
+    private const long TapMaxMs = 200, TapHoldMs = 180;
+    private const double SlopDp = 10, SwipeMinDp = 60;
+
+    private enum Mode
+    {
+        Idle,
+        /// <summary>One finger that has neither moved nor rested long enough to steer the pointer.</summary>
+        Pending,
+        /// <summary>One finger steers; a second holds a button, and while it does, others may take over.</summary>
+        Pointer,
+        TwoUndecided, Scrolling, Zooming, Three,
+        /// <summary>Nothing more can happen until every finger is up.</summary>
+        Done,
+    }
+
+    private Mode _mode = Mode.Idle;
+    private long _startTime;
+    private int _maxFingers;
+    private bool _moved, _usedClickFinger, _tapDrag;
+    private readonly Dictionary<int, Finger> _origins = new();
+    private Finger? _pointer;
+    private int? _clickId;
+    private MouseButton? _clickButton;
+    private HashSet<int> _down = new(), _landed = new();
+    private double _baseX, _baseY, _baseSpread;
+    private readonly HashSet<MouseButton> _held = new();
+    private List<InputAction> _out = new();
+
+    /// <summary>When a tapped button is due to come up, or null.</summary>
+    public long? PendingReleaseAt { get; private set; }
+
+    public IReadOnlyList<InputAction> OnTick(long time)
+    {
+        ExpireTap(time);
+        return Drain();
+    }
+
+    public IReadOnlyList<InputAction> Cancel()
+    {
+        if (_mode == Mode.Zooming) _out.Add(new ZoomEnd());
+        foreach (var button in _held.ToList()) Release(button);
+        ResetTouch();
+        PendingReleaseAt = null;
+        return Drain();
+    }
+
+    public IReadOnlyList<InputAction> OnFrame(long time, IReadOnlyList<Finger> fingers)
+    {
+        ExpireTap(time);
+        if (fingers.Count == 0)
+        {
+            if (_mode != Mode.Idle) Finish(time);
+        }
+        else
+        {
+            if (_mode == Mode.Idle) Begin(time, fingers);
+            var ids = fingers.Select(f => f.Id).ToHashSet();
+            _landed = ids.Where(id => !_down.Contains(id)).ToHashSet();
+            _down = ids;
+            Track(fingers);
+            Step(time, fingers);
+        }
+        return Drain();
+    }
+
+    private void Begin(long time, IReadOnlyList<Finger> fingers)
+    {
+        _startTime = time;
+        _mode = Mode.Pending;
+        _pointer = fingers[0];
+        if (PendingReleaseAt == null) return;
+        // A finger landing just after a tap keeps the button down: tap-and-drag.
+        PendingReleaseAt = null;
+        if (fingers.Count == 1) _tapDrag = true;
+        else Release(MouseButton.Left);
+    }
+
+    private void Track(IReadOnlyList<Finger> fingers)
+    {
+        _maxFingers = Math.Max(_maxFingers, fingers.Count);
+        foreach (var finger in fingers)
+        {
+            _origins.TryAdd(finger.Id, finger);
+            var origin = _origins[finger.Id];
+            if (double.Hypot(finger.X - origin.X, finger.Y - origin.Y) > SlopDp) _moved = true;
+        }
+    }
+
+    private void Step(long time, IReadOnlyList<Finger> fingers)
+    {
+        switch (_mode)
+        {
+            case Mode.Pending: Pend(time, fingers); break;
+            case Mode.Pointer: Steer(fingers); break;
+            case Mode.TwoUndecided or Mode.Scrolling or Mode.Zooming: Two(fingers); break;
+            case Mode.Three: ThreeFingers(fingers); break;
+        }
+    }
+
+    private void Pend(long time, IReadOnlyList<Finger> fingers)
+    {
+        var current = fingers.FirstOrDefault(f => f.Id == _pointer!.Id);
+        if (current != null && (_moved || time - _startTime >= TapMaxMs))
+        {
+            // The distance travelled so far is dropped, so taps do not nudge the cursor.
+            _mode = Mode.Pointer;
+            _pointer = current;
+            if (fingers.Count > 1) Steer(fingers);
+        }
+        else if (fingers.Count > 1)
+        {
+            EndTapDrag();
+            EnterMulti(fingers);
+        }
+        else if (current == null) _mode = Mode.Done;
+    }
+
+    private void Steer(IReadOnlyList<Finger> fingers)
+    {
+        var previous = _pointer;
+        var current = previous == null ? null : fingers.FirstOrDefault(f => f.Id == previous.Id);
+        if (previous != null && current != null)
+        {
+            var (dx, dy) = (current.X - previous.X, current.Y - previous.Y);
+            if (dx != 0 || dy != 0) _out.Add(new Move(dx, dy));
+        }
+        if (_clickId != null && fingers.All(f => f.Id != _clickId)) ReleaseClickFinger();
+
+        var newcomer = fingers.FirstOrDefault(f => _landed.Contains(f.Id) && f.Id != current?.Id && f.Id != _clickId);
+        if (_clickId != null)
+        {
+            // While a button is held, a finger put down afresh takes over steering, so a long drag
+            // can go on past the edge of the pad. With none new, one still resting takes it back.
+            current = newcomer ?? current ?? fingers.FirstOrDefault(f => f.Id != _clickId);
+            // The held finger now owns the button, whoever pressed it first.
+            if (previous != null && current?.Id != previous.Id && _tapDrag && _clickButton == null)
+            {
+                _tapDrag = false;
+                _clickButton = MouseButton.Left;
+            }
+        }
+        else if (current != null && newcomer != null)
+        {
+            _clickId = newcomer.Id;
+            _usedClickFinger = true;
+            var button = newcomer.X < current.X ? MouseButton.Left : MouseButton.Right;
+            // A button already held by tap-and-drag stays owned by the drag.
+            if (Press(button)) _clickButton = button;
+        }
+        _pointer = current;
+
+        if (current == null && _clickId == null)
+        {
+            EndTapDrag();
+            _mode = Mode.Done;
+        }
+    }
+
+    private void EndTapDrag()
+    {
+        if (!_tapDrag) return;
+        _tapDrag = false;
+        Release(MouseButton.Left);
+    }
+
+    private void ReleaseClickFinger()
+    {
+        if (_clickButton is { } button) Release(button);
+        _clickButton = null;
+        _clickId = null;
+    }
+
+    private void EnterMulti(IReadOnlyList<Finger> fingers)
+    {
+        _mode = fingers.Count switch { 2 => Mode.TwoUndecided, 3 => Mode.Three, _ => Mode.Done };
+        Rebase(fingers);
+    }
+
+    private void Rebase(IReadOnlyList<Finger> fingers)
+    {
+        _baseX = fingers.Average(f => f.X);
+        _baseY = fingers.Average(f => f.Y);
+        _baseSpread = Spread(fingers);
+    }
+
+    private static double Spread(IReadOnlyList<Finger> fingers) =>
+        fingers.Count < 2 ? 0 : double.Hypot(fingers[0].X - fingers[1].X, fingers[0].Y - fingers[1].Y);
+
+    private void Two(IReadOnlyList<Finger> fingers)
+    {
+        if (fingers.Count != 2)
+        {
+            if (_mode == Mode.Zooming) _out.Add(new ZoomEnd());
+            if (fingers.Count > 2) EnterMulti(fingers);
+            else _mode = Mode.Done;
+            return;
+        }
+        var dx = fingers.Average(f => f.X) - _baseX;
+        var dy = fingers.Average(f => f.Y) - _baseY;
+        var apart = Spread(fingers) - _baseSpread;
+        switch (_mode)
+        {
+            case Mode.TwoUndecided:
+                var travel = double.Hypot(dx, dy);
+                if (travel < SlopDp && Math.Abs(apart) < SlopDp) return;
+                _mode = Math.Abs(apart) > travel ? Mode.Zooming : Mode.Scrolling;
+                break;
+            case Mode.Scrolling:
+                if (dx != 0 || dy != 0) _out.Add(new Scroll(dx, dy));
+                break;
+            case Mode.Zooming:
+                if (apart != 0) _out.Add(new Zoom(apart));
+                break;
+        }
+        Rebase(fingers);
+    }
+
+    private void ThreeFingers(IReadOnlyList<Finger> fingers)
+    {
+        if (fingers.Count != 3)
+        {
+            _mode = Mode.Done;
+            return;
+        }
+        var dx = fingers.Average(f => f.X) - _baseX;
+        var dy = fingers.Average(f => f.Y) - _baseY;
+        if (double.Hypot(dx, dy) < SwipeMinDp) return;
+        _out.Add(new Swipe(Math.Abs(dx) > Math.Abs(dy) ? (dx < 0 ? "left" : "right") : (dy < 0 ? "up" : "down")));
+        _mode = Mode.Done;
+    }
+
+    private void Finish(long time)
+    {
+        if (_mode == Mode.Zooming) _out.Add(new ZoomEnd());
+        ReleaseClickFinger();
+        var tap = !_moved && !_usedClickFinger && time - _startTime <= TapMaxMs;
+        if (_tapDrag)
+        {
+            Release(MouseButton.Left);
+            // A second quick tap completes a double click.
+            if (tap && _maxFingers == 1)
+            {
+                Press(MouseButton.Left);
+                Release(MouseButton.Left);
+            }
+        }
+        else if (tap && tapToClick())
+        {
+            if (_maxFingers == 1)
+            {
+                Press(MouseButton.Left);
+                PendingReleaseAt = time + TapHoldMs;
+            }
+            else if (_maxFingers == 2)
+            {
+                Press(MouseButton.Right);
+                Release(MouseButton.Right);
+            }
+        }
+        ResetTouch();
+    }
+
+    private void ExpireTap(long time)
+    {
+        if (PendingReleaseAt is not { } deadline || time < deadline) return;
+        PendingReleaseAt = null;
+        Release(MouseButton.Left);
+    }
+
+    private bool Press(MouseButton button)
+    {
+        if (!_held.Add(button)) return false;
+        _out.Add(new Btn(button == MouseButton.Left ? "left" : "right", true));
+        return true;
+    }
+
+    private void Release(MouseButton button)
+    {
+        if (_held.Remove(button)) _out.Add(new Btn(button == MouseButton.Left ? "left" : "right", false));
+    }
+
+    private void ResetTouch()
+    {
+        _mode = Mode.Idle;
+        _maxFingers = 0;
+        _moved = _usedClickFinger = _tapDrag = false;
+        _pointer = null;
+        _clickId = null;
+        _clickButton = null;
+        _down = new HashSet<int>();
+        _origins.Clear();
+    }
+
+    private IReadOnlyList<InputAction> Drain()
+    {
+        var actions = _out;
+        _out = new List<InputAction>();
+        return actions;
+    }
+}

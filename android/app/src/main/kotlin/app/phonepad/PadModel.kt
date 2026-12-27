@@ -9,8 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import app.phonepad.core.gesture.Action
-import app.phonepad.core.gesture.GestureConfig
+import app.phonepad.core.protocol.Msg
 import app.phonepad.core.net.Host
 import app.phonepad.core.net.PadClient
 import app.phonepad.core.net.Reconnector
@@ -49,8 +48,6 @@ class PadModel(application: Application) : AndroidViewModel(application) {
     var history by mutableStateOf(prefs.history)
         private set
     var orientation by mutableStateOf(prefs.orientation)
-        private set
-    var gestures by mutableStateOf(prefs.gestures)
         private set
     var hosts by mutableStateOf(emptyList<Host>())
         private set
@@ -111,7 +108,7 @@ class PadModel(application: Application) : AndroidViewModel(application) {
         if (wifiLock.isHeld) wifiLock.release()
     }
 
-    fun send(actions: List<Action>) = actions.forEach(client::send)
+    fun send(message: Msg) = client.send(message)
 
     private fun record(event: String) {
         val time = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
@@ -162,11 +159,6 @@ class PadModel(application: Application) : AndroidViewModel(application) {
 
     fun answerCode(accept: Boolean) {
         answer?.complete(accept)
-    }
-
-    fun update(config: GestureConfig) {
-        gestures = config
-        prefs.gestures = config
     }
 
     fun forget() {

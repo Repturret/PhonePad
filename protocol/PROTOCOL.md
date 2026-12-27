@@ -1,4 +1,4 @@
-# PhonePad 프로토콜 v1
+# PhonePad 프로토콜 v2
 
 - 탐색: UDP 47800. 연결: TLS over TCP 47801, `TCP_NODELAY`.
 - 메시지: UTF-8 JSON 한 줄(`\n` 종료), 최대 4096바이트. 필드 `t`가 종류. 예시는 `messages.jsonl`.
@@ -10,12 +10,16 @@
 | 폰→PC 연결 첫 줄 | `hello{v,deviceId,token}` 또는 `pairStart{v,deviceId,deviceName,commit}` |
 | PC→폰 | `welcome{name}`, `pairChallenge{nc}`, `paired{token}`, `error{code}`, `config{orientation}` |
 | 폰→PC 페어링 | `pairReveal{np}`, `pairConfirm{}` |
-| 폰→PC 입력 | `move{dx,dy}`, `scroll{dx,dy}`, `zoom{d}`, `zoomEnd{}`, `btn{b,down}`, `swipe{dir}` |
+| 폰→PC 입력 | `touch{time,fingers:[{id,x,y}],w,h}`, `touchCancel{}` |
 | 양방향 | `ping{id}`(폰), `pong{id}`(PC) |
 
 `error.code`: `version`, `auth`, `notPairing`, `pairingFailed`, `rejected`.
 
 `config`는 `welcome`/`paired` 직후와 PC에서 설정을 저장할 때 보낸다. `orientation`: `auto`, `portrait`, `landscape`, `portraitReverse`, `landscapeReverse`.
+
+## 입력
+
+폰은 제스처를 해석하지 않는다. `touch`는 그 순간 닿아 있는 모든 손가락(최대 10)이며, 모두 떼면 빈 목록을 보낸다. `x`,`y`,`w`,`h`는 dp, `time`은 폰의 단조 시계(ms)이고 PC는 탭·드래그 판정에 도착 시각이 아니라 이 값을 쓴다. `touchCancel`은 누른 것을 모두 버튼 없이 되돌린다. 전송이 밀리면 폰은 같은 손가락 구성의 중간 프레임을 버릴 수 있다(첫 프레임과 최신 프레임은 유지).
 
 ## 페어링
 

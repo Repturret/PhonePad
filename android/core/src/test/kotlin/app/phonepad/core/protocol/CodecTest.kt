@@ -1,8 +1,6 @@
 package app.phonepad.core.protocol
 
-import app.phonepad.core.gesture.Action
-import app.phonepad.core.gesture.Dir
-import app.phonepad.core.gesture.MouseButton
+import app.phonepad.core.protocol.Finger
 import kotlinx.serialization.json.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -30,16 +28,14 @@ class CodecTest {
     }
 
     @Test fun badLinesThrow() {
-        for (line in listOf("{", "null", """{"t":"nope"}""", """{"t":"move","dx":1}""")) {
+        for (line in listOf("{", "null", """{"t":"nope"}""", """{"t":"touch","time":1}""")) {
             assertThrows(line, ProtocolException::class.java) { Codec.decode(line) }
         }
     }
 
-    @Test fun actionsBecomeMessages() {
-        assertEquals(Msg.Move(1.5, -2.0), Action.Move(1.5f, -2f).toMsg())
-        assertEquals(Msg.Btn("right", true), Action.Button(MouseButton.RIGHT, true).toMsg())
-        assertEquals(Msg.Swipe("left"), Action.Swipe(Dir.LEFT).toMsg())
-        assertEquals(Msg.ZoomEnd, Action.ZoomEnd.toMsg())
+    @Test fun touchFramesCarryEveryFinger() {
+        val line = Codec.encode(Msg.Touch(5, listOf(Finger(1, 2.5, 3.0)), 400.0, 800.0))
+        assertEquals("""{"t":"touch","time":5,"fingers":[{"id":1,"x":2.5,"y":3.0}],"w":400.0,"h":800.0}""", line)
     }
 
     @Test fun pairingMatchesSharedVector() {

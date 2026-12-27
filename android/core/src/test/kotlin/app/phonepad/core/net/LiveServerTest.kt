@@ -1,7 +1,7 @@
 package app.phonepad.core.net
 
-import app.phonepad.core.gesture.Action
-import app.phonepad.core.gesture.MouseButton
+import app.phonepad.core.protocol.Finger
+import app.phonepad.core.protocol.Msg
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -30,8 +30,11 @@ class LiveServerTest {
         assertEquals(log.readLines().last { it.startsWith("CODE=") }.removePrefix("CODE="), shown)
         assertTrue(client.connected.value)
 
-        client.send(Action.Button(MouseButton.LEFT, true))
-        client.send(Action.Move(7f, 0f))
+        fun frame(time: Long, vararg fingers: Finger) = client.send(Msg.Touch(time, fingers.toList(), 400.0, 800.0))
+        frame(0, Finger(0, 200.0, 100.0))
+        frame(16, Finger(0, 230.0, 100.0))
+        frame(32, Finger(0, 230.0, 100.0), Finger(1, 100.0, 100.0))
+        frame(48, Finger(0, 237.0, 100.0), Finger(1, 100.0, 100.0))
         delay(4000) // longer than the idle limit: heartbeats must hold the connection
         assertTrue(client.connected.value)
         assertNotNull(client.rttMs.value)

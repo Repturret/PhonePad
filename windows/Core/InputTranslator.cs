@@ -32,7 +32,7 @@ public sealed class InputTranslator(IInputSink sink, Func<TranslatorSettings> se
     private readonly HashSet<MouseButton> _held = new();
     private double _moveX, _moveY, _wheelX, _wheelY, _zoom;
 
-    public void Apply(Msg message)
+    public void Apply(InputAction message)
     {
         lock (_gate)
         {

@@ -1,6 +1,5 @@
 package app.phonepad.core.net
 
-import app.phonepad.core.gesture.Action
 import app.phonepad.core.protocol.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -123,8 +122,8 @@ class PadClient(
         }
     }
 
-    fun send(action: Action) {
-        live?.queue?.offer(action.toMsg())
+    fun send(message: Msg) {
+        live?.queue?.offer(message)
     }
 
     fun close() {

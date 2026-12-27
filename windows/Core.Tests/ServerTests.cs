@@ -42,6 +42,23 @@ public sealed class Client : IDisposable
     }
 
     public Task Send(Msg m) => Raw(Codec.Encode(m) + "\n");
+
+    private Task Frame(long time, params Finger[] fingers) => Send(new Touch(time, fingers, 400, 800));
+
+    /// <summary>One finger steers, a second to its left presses and holds the left button.</summary>
+    public async Task HoldLeft(long at = 0)
+    {
+        await Frame(at, new Finger(1, 200, 100));
+        await Frame(at + 16, new Finger(1, 230, 100));
+        await Frame(at + 32, new Finger(1, 230, 100), new Finger(2, 100, 100));
+    }
+
+    public async Task Drag3Right()
+    {
+        await Frame(0, new Finger(1, 100, 100));
+        await Frame(16, new Finger(1, 120, 100));
+        await Frame(32, new Finger(1, 123, 100));
+    }
     public async Task Raw(string s) => await _ssl.WriteAsync(Encoding.UTF8.GetBytes(s));
 
     /// <summary>Next message, or null when the server closed the connection.</summary>
@@ -95,7 +112,7 @@ public sealed class ServerTests : IAsyncLifetime
     private async Task<Client> Authed()
     {
         var c = await Open();
-        await c.Send(new Hello(1, "d-1", _token));
+        await c.Send(new Hello(2, "d-1", _token));
         Assert.Equal(new Welcome("PC"), await c.Read());
         return c;
     }
@@ -115,7 +132,7 @@ public sealed class ServerTests : IAsyncLifetime
     private static async Task<byte[]> StartPairing(Client c, string deviceId = "d-2")
     {
         var np = RandomNumberGenerator.GetBytes(32);
-        await c.Send(new PairStart(1, deviceId, "Tab", Convert.ToHexStringLower(PairingCode.Commit(np))));
+        await c.Send(new PairStart(2, deviceId, "Tab", Convert.ToHexStringLower(PairingCode.Commit(np))));
         return np;
     }
 
@@ -123,7 +140,7 @@ public sealed class ServerTests : IAsyncLifetime
     public async Task InputBeforeAuthClosesAndSinkUntouched()
     {
         using var c = await Open();
-        await c.Send(new Move(10, 10));
+        await c.Drag3Right();
         Assert.Null(await c.Read());
         Assert.Empty(_sink.Calls);
     }
@@ -132,7 +149,7 @@ public sealed class ServerTests : IAsyncLifetime
     public async Task BadTokenIsRejected()
     {
         using var c = await Open();
-        await c.Send(new Hello(1, "d-1", new string('0', 64)));
+        await c.Send(new Hello(2, "d-1", new string('0', 64)));
         await ErrorThenClosed(c, "auth");
     }
 
@@ -140,7 +157,7 @@ public sealed class ServerTests : IAsyncLifetime
     public async Task WrongVersionIsRejected()
     {
         using var c = await Open();
-        await c.Send(new Hello(2, "d-1", _token));
+        await c.Send(new Hello(1, "d-1", _token));
         await ErrorThenClosed(c, "version");
     }
 
@@ -204,10 +221,10 @@ public sealed class ServerTests : IAsyncLifetime
         finally { SynchronizationContext.SetSynchronizationContext(previous); }
 
         using var c = await Client.Connect(server.BoundPort).WaitAsync(TimeSpan.FromSeconds(5));
-        await c.Send(new Hello(1, "d-1", _token));
+        await c.Send(new Hello(2, "d-1", _token));
         Assert.Equal(new Welcome("PC"), await c.Read());
         using var udp = new UdpClient(AddressFamily.InterNetwork);
-        await udp.SendAsync(Encoding.UTF8.GetBytes(Codec.Encode(new Discover(1))),
+        await udp.SendAsync(Encoding.UTF8.GetBytes(Codec.Encode(new Discover(2))),
             new IPEndPoint(IPAddress.Loopback, discovery.BoundPort));
         await udp.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(5));
         _stop.Cancel();
@@ -228,7 +245,7 @@ public sealed class ServerTests : IAsyncLifetime
         var paired = Assert.IsType<Paired>(await c.Read());
         Assert.True(_store.Verify("d-2", paired.Token));
         Assert.False(_ui.IsPairingOpen);
-        await c.Send(new Move(3, 0));
+        await c.Drag3Right();
         await Until(() => _sink.Calls.Contains("move 3 0"));
     }
 
@@ -273,7 +290,7 @@ public sealed class ServerTests : IAsyncLifetime
     public async Task DisconnectWhileButtonDownReleases()
     {
         var c = await Authed();
-        await c.Send(new Btn("left", true));
+        await c.HoldLeft();
         await Until(() => _sink.Calls.Contains("button Left down"));
         c.Dispose();
         await Until(() => _sink.Calls.Contains("button Left up"));
@@ -283,7 +300,7 @@ public sealed class ServerTests : IAsyncLifetime
     public async Task SilenceReleasesAndCloses()
     {
         using var c = await Authed();
-        await c.Send(new Btn("left", true));
+        await c.HoldLeft();
         Assert.Null(await c.Read());
         await Until(() => _sink.Calls.Contains("button Left up"));
     }
@@ -292,10 +309,10 @@ public sealed class ServerTests : IAsyncLifetime
     public async Task NewAuthedClientReplacesOldAndReleasesItsButtons()
     {
         using var old = await Authed();
-        await old.Send(new Btn("right", true));
-        await Until(() => _sink.Calls.Contains("button Right down"));
+        await old.HoldLeft();
+        await Until(() => _sink.Calls.Contains("button Left down"));
         using var fresh = await Authed();
-        Assert.Contains("button Right up", _sink.Calls);
+        Assert.Contains("button Left up", _sink.Calls);
         Assert.Null(await old.Read());
     }
 
@@ -304,7 +321,7 @@ public sealed class ServerTests : IAsyncLifetime
     {
         using var active = await Authed();
         using var stranger = await Open();
-        await stranger.Send(new Hello(1, "d-9", new string('0', 64)));
+        await stranger.Send(new Hello(2, "d-9", new string('0', 64)));
         await ErrorThenClosed(stranger, "auth");
         await active.Send(new Ping(5));
         Assert.Equal(new Pong(5), await active.Read());
@@ -326,10 +343,10 @@ public sealed class ServerTests : IAsyncLifetime
         using var udp = new UdpClient(AddressFamily.InterNetwork);
         var to = new IPEndPoint(IPAddress.Loopback, discovery.BoundPort);
         await udp.SendAsync(Encoding.UTF8.GetBytes("garbage"), to);
-        await udp.SendAsync(Encoding.UTF8.GetBytes(Codec.Encode(new Discover(1))), to);
+        await udp.SendAsync(Encoding.UTF8.GetBytes(Codec.Encode(new Discover(2))), to);
         var reply = await udp.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(5));
         var here = Assert.IsType<Here>(Codec.Decode(Encoding.UTF8.GetString(reply.Buffer)));
-        Assert.Equal(new Here(1, "PC", 47801, Convert.ToHexStringLower(Certificates.Fingerprint(Cert))), here);
+        Assert.Equal(new Here(2, "PC", 47801, Convert.ToHexStringLower(Certificates.Fingerprint(Cert))), here);
         _stop.Cancel();
         await run;
     }
@@ -352,7 +369,7 @@ public sealed class ConfigPushTests
         await server.PushConfigAsync(); // nobody connected: nothing to do
 
         using var c = await Client.Connect(server.BoundPort);
-        await c.Send(new Hello(1, "d-1", token));
+        await c.Send(new Hello(2, "d-1", token));
         Assert.Equal(new Welcome("PC"), await c.Read());
         Assert.Equal(new Config("portrait"), await c.Read());
 
@@ -401,7 +418,7 @@ public sealed class ShortOutageTests : IAsyncLifetime
     private async Task<Client> Authed()
     {
         var c = await Client.Connect(_server.BoundPort);
-        await c.Send(new Hello(1, "d-1", _token));
+        await c.Send(new Hello(2, "d-1", _token));
         Assert.Equal(new Welcome("PC"), await c.Read());
         return c;
     }
@@ -416,11 +433,13 @@ public sealed class ShortOutageTests : IAsyncLifetime
     public async Task ShortSilenceReleasesButtonsButKeepsTheConnection()
     {
         using var c = await Authed();
-        await c.Send(new Btn("left", true));
+        var at = 0L;
+        await c.HoldLeft(at);
         await Until(() => _sink.Calls.Contains("button Left up"));
         await c.Send(new Ping(1));
         Assert.Equal(new Pong(1), await c.Read());
-        await c.Send(new Btn("left", true));
+        at = 5000;
+        await c.HoldLeft(at);
         await Until(() => _sink.Calls.Count(x => x == "button Left down") == 2);
     }
 
@@ -428,7 +447,7 @@ public sealed class ShortOutageTests : IAsyncLifetime
     public async Task PingsKeepAHeldButtonDown()
     {
         using var c = await Authed();
-        await c.Send(new Btn("left", true));
+        await c.HoldLeft();
         for (var i = 0; i < 8; i++)
         {
             await Task.Delay(100);
@@ -461,5 +480,59 @@ public sealed class ShortOutageTests : IAsyncLifetime
         using var c = await Authed();
         await c.Raw("{nope\n");
         await Until(() => Log().Contains("잘못된 메시지"));
+    }
+}
+
+public sealed class RemoteGestureTests
+{
+    private static async Task<(Client, FakeSink, Func<Task>)> Start(bool tapToClick)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"pp-{Guid.NewGuid():N}.json");
+        var stop = new CancellationTokenSource();
+        var store = new DeviceStore(path);
+        var token = store.Issue("d-1", "Pixel");
+        var sink = new FakeSink();
+        var server = new Server(Certificates.Load(Certificates.CreatePfx()), store, new FakeUi(),
+            new InputTranslator(sink, () => TranslatorSettings.Default), "PC", 0, tapToClick: () => tapToClick);
+        var run = server.RunAsync(stop.Token);
+        var c = await Client.Connect(server.BoundPort);
+        await c.Send(new Hello(Ports.Version, "d-1", token));
+        Assert.Equal(new Welcome("PC"), await c.Read());
+        return (c, sink, async () => { c.Dispose(); stop.Cancel(); await run; File.Delete(path); });
+    }
+
+    [Fact]
+    public async Task ATapSentAsTouchesClicksAndReleasesByItself()
+    {
+        var (c, sink, stop) = await Start(tapToClick: true);
+        await c.Send(new Touch(1000, [new Finger(0, 50, 50)], 400, 800));
+        await c.Send(new Touch(1050, [], 400, 800));
+        for (var i = 0; i < 100 && sink.Calls.Length < 2; i++) await Task.Delay(20);
+        Assert.Equal(new[] { "button Left down", "button Left up" }, sink.Calls);
+        await stop();
+    }
+
+    [Fact]
+    public async Task TapToClickCanBeTurnedOffOnThePc()
+    {
+        var (c, sink, stop) = await Start(tapToClick: false);
+        await c.Send(new Touch(1000, [new Finger(0, 50, 50)], 400, 800));
+        await c.Send(new Touch(1050, [], 400, 800));
+        await c.Send(new Ping(1));
+        Assert.Equal(new Pong(1), await c.Read());
+        Assert.Empty(sink.Calls);
+        await stop();
+    }
+
+    [Fact]
+    public async Task TouchCancelReleasesAHeldButton()
+    {
+        var (c, sink, stop) = await Start(tapToClick: true);
+        await c.HoldLeft();
+        await c.Send(new TouchCancel());
+        await c.Send(new Ping(1));
+        Assert.Equal(new Pong(1), await c.Read());
+        Assert.Equal("button Left up", sink.Calls[^1]);
+        await stop();
     }
 }

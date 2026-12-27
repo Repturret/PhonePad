@@ -43,8 +43,7 @@ fun TrackpadScreen(model: PadModel, openSettings: () -> Unit) {
             factory = { context -> TouchPadView(context).also { pad = it } },
             modifier = Modifier.fillMaxWidth().weight(1f),
             update = { view ->
-                view.onActions = model::send
-                view.config = model.gestures
+                view.onMessage = model::send
                 view.keepScreenOn = connected
             },
         )
@@ -100,15 +99,10 @@ fun ConnectScreen(model: PadModel) {
 @Composable
 fun SettingsScreen(model: PadModel, close: () -> Unit) {
     val rtt by model.rttMs.collectAsState()
-    val config = model.gestures
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Text("설정", style = MaterialTheme.typography.headlineSmall)
-        Text("감도와 화면 방향은 PC의 PhonePad 설정 창에서 바꿉니다.", Modifier.padding(vertical = 16.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("탭으로 클릭", Modifier.weight(1f))
-            Switch(config.tapToClick, { model.update(config.copy(tapToClick = it)) })
-        }
+        Text("조작 방식, 감도, 화면 방향은 PC의 PhonePad 설정 창에서 바꿉니다.", Modifier.padding(vertical = 16.dp))
         Text("왕복 시간: ${rtt?.let { "$it ms" } ?: "-"}", Modifier.padding(vertical = 16.dp))
         model.paired?.let {
             Text("등록된 PC: ${it.name}")

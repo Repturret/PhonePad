@@ -84,3 +84,18 @@ public sealed class AxisSettingsTests : IDisposable
         Assert.Equal(loaded, SettingsStore.Load(_path).Translator.VerticalSensitivity);
     }
 }
+
+public sealed class TapSettingTests : IDisposable
+{
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"pp-tap-{Guid.NewGuid():N}.json");
+    public void Dispose() => File.Delete(_path);
+
+    [Fact]
+    public void TapToClickDefaultsOnAndIsKept()
+    {
+        File.WriteAllText(_path, """{"Translator":{"NaturalScroll":true,"ScrollSpeed":1,"Up":0,"Down":1,"Left":2,"Right":3}}""");
+        Assert.True(SettingsStore.Load(_path).TapToClick);
+        SettingsStore.Save(_path, AppSettings.Default with { TapToClick = false });
+        Assert.False(SettingsStore.Load(_path).TapToClick);
+    }
+}

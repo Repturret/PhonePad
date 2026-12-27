@@ -30,7 +30,7 @@ internal static class Dialogs
 
     private static readonly string[] OrientationNames = ["자동 회전", "세로", "가로", "세로 (뒤집기)", "가로 (뒤집기)"];
 
-    public static Form Settings(AppSettings current, Action<TranslatorSettings, string, bool> save)
+    public static Form Settings(AppSettings current, Action<TranslatorSettings, string, bool, bool> save)
     {
         var t = current.Translator;
         var natural = new CheckBox { Text = "자연스러운 스크롤 (손가락 방향을 따라감)", Checked = t.NaturalScroll, AutoSize = true };
@@ -68,6 +68,7 @@ internal static class Dialogs
         }
         var (horizontal, horizontalValue) = Sensitivity(t.PointerSensitivity);
         var (vertical, verticalValue) = Sensitivity(t.VerticalSensitivity ?? t.PointerSensitivity);
+        var tapToClick = new CheckBox { Text = "탭으로 클릭", Checked = current.TapToClick, AutoSize = true };
         var autoStart = new CheckBox { Text = "Windows 시작 시 자동 실행", Checked = SystemSetup.AutoStart, AutoSize = true };
 
         // Labels share one width so the controls line up.
@@ -84,6 +85,7 @@ internal static class Dialogs
             Field("폰 화면 방향", orientation),
             Field("좌우 감도", horizontal, horizontalValue),
             Field("위아래 감도", vertical, verticalValue),
+            tapToClick,
             natural,
             Field("스크롤 속도", speed),
             Field("세 손가락 위", up),
@@ -97,7 +99,7 @@ internal static class Dialogs
                     (SwipeAction)up.SelectedIndex, (SwipeAction)down.SelectedIndex,
                     (SwipeAction)left.SelectedIndex, (SwipeAction)right.SelectedIndex,
                     horizontal.Value / 10.0, vertical.Value / 10.0),
-                    Orientations.All[orientation.SelectedIndex], autoStart.Checked);
+                    Orientations.All[orientation.SelectedIndex], tapToClick.Checked, autoStart.Checked);
                 form.Close();
             }));
         return form;
