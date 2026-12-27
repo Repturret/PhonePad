@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import app.phonepad.ui.ConnectScreen
 import app.phonepad.ui.SettingsScreen
 import app.phonepad.ui.TrackpadScreen
@@ -28,13 +29,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             LaunchedEffect(model.orientation) { requestedOrientation = screenOrientation(model.orientation) }
             MaterialTheme(colorScheme = darkColorScheme()) {
-                Surface {
+                var settings by rememberSaveable { mutableStateOf(false) }
+                val onPad = !settings && model.paired != null
+                Surface(color = if (onPad) Color.Black else MaterialTheme.colorScheme.surface) {
                     Box(Modifier.safeDrawingPadding()) {
-                        var settings by rememberSaveable { mutableStateOf(false) }
-                        BackHandler(settings) { settings = false }
+                        // On the pad there is no button: Back opens the settings, and closes them again.
+                        BackHandler(settings || onPad) { settings = !settings }
                         when {
                             settings -> SettingsScreen(model) { settings = false }
-                            model.paired != null -> TrackpadScreen(model) { settings = true }
+                            model.paired != null -> TrackpadScreen(model)
                             else -> ConnectScreen(model)
                         }
                     }

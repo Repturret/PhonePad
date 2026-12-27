@@ -13,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -23,29 +25,29 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import app.phonepad.PadModel
 
+/** A black pad with nothing on it but a faint note that the app is running. Back opens the settings. */
 @Composable
-fun TrackpadScreen(model: PadModel, openSettings: () -> Unit) {
+fun TrackpadScreen(model: PadModel) {
     val connected by model.connected.collectAsState()
     var pad by remember { mutableStateOf<TouchPadView?>(null) }
     LaunchedEffect(connected) { if (!connected) pad?.cancel() }
     Immersive()
 
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                if (connected) "● ${model.paired?.name}" else "○ ${model.message ?: "PC를 찾는 중…"}",
-                Modifier.weight(1f),
-            )
-            TextButton(onClick = openSettings) { Text("설정") }
-        }
-        HorizontalDivider()
+    Box(Modifier.fillMaxSize()) {
         AndroidView(
             factory = { context -> TouchPadView(context).also { pad = it } },
-            modifier = Modifier.fillMaxWidth().weight(1f),
+            modifier = Modifier.fillMaxSize(),
             update = { view ->
                 view.onMessage = model::send
                 view.keepScreenOn = connected
             },
+        )
+        // Plain text takes no touches, so the whole screen stays usable.
+        Text(
+            if (connected) "PhonePad" else "${model.message ?: "PC를 찾는 중…"}\n뒤로 가기를 누르면 설정",
+            Modifier.align(Alignment.Center).padding(24.dp),
+            color = Color.DarkGray,
+            textAlign = TextAlign.Center,
         )
     }
 }
