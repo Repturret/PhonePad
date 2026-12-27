@@ -38,6 +38,11 @@ internal static class SystemSetup
         return process.ExitCode == 0;
     }
 
+    /// <summary>Starts a copy, as privileged as this one, that takes over once this one has exited.</summary>
+    /// <remarks>It runs whatever is now at the path this one was started from, so it picks up an update.</remarks>
+    public static void Restart() =>
+        Process.Start(new ProcessStartInfo(Exe, $"{WaitForArgument} {Environment.ProcessId}"))?.Dispose();
+
     /// <summary>Starts an elevated copy that takes over once this one has exited. False if refused.</summary>
     public static bool RestartElevated()
     {

@@ -51,6 +51,7 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add("설정", null, (_, _) => ShowSettings());
         menu.Items.Add("연결 기록 열기", null, (_, _) => OpenLog());
         menu.Items.Add("방화벽 허용 다시 설정", null, (_, _) => AddFirewallRules());
+        menu.Items.Add("다시 시작", null, (_, _) => { SystemSetup.Restart(); Exit(); });
         if (!Environment.IsPrivilegedProcess)
             menu.Items.Add("관리자로 다시 시작", null, (_, _) => { if (SystemSetup.RestartElevated()) Exit(); });
         menu.Items.Add("종료", null, (_, _) => Exit());
