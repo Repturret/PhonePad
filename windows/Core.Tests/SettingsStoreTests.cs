@@ -39,7 +39,7 @@ public sealed class PhoneSettingsTests : IDisposable
     public void Dispose() => File.Delete(_path);
 
     [Theory]
-    [InlineData(99, "sideways", 3.0, "auto")]
+    [InlineData(99, "sideways", 5.0, "auto")]
     [InlineData(0, null, 0.5, "auto")]
     [InlineData(1.5, "portraitReverse", 1.5, "portraitReverse")]
     public void SensitivityAndOrientationAreChecked(double sensitivity, string? orientation, double s, string o)
@@ -62,5 +62,25 @@ public sealed class PhoneSettingsTests : IDisposable
         Assert.Equal(1.0, loaded.Translator.PointerSensitivity);
         Assert.Equal("auto", loaded.Orientation);
         Assert.Equal(2.0, loaded.Translator.ScrollSpeed);
+    }
+}
+
+public sealed class AxisSettingsTests : IDisposable
+{
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"pp-axis-{Guid.NewGuid():N}.json");
+    public void Dispose() => File.Delete(_path);
+
+    [Theory]
+    [InlineData(99.0, 5.0)]
+    [InlineData(0.0, 0.5)]
+    [InlineData(4.5, 4.5)]
+    [InlineData(null, null)]
+    public void VerticalSensitivityIsKeptWithinRange(double? saved, double? loaded)
+    {
+        SettingsStore.Save(_path, AppSettings.Default with
+        {
+            Translator = TranslatorSettings.Default with { VerticalSensitivity = saved },
+        });
+        Assert.Equal(loaded, SettingsStore.Load(_path).Translator.VerticalSensitivity);
     }
 }

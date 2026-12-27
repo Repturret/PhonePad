@@ -15,7 +15,7 @@ public enum SwipeAction { TaskView, Desktop, NextApp, PreviousApp, None }
 
 public sealed record TranslatorSettings(
     bool NaturalScroll, double ScrollSpeed,
-    SwipeAction Up, SwipeAction Down, SwipeAction Left, SwipeAction Right, double PointerSensitivity = 1.0)
+    SwipeAction Up, SwipeAction Down, SwipeAction Left, SwipeAction Right, double PointerSensitivity = 1.0, double? VerticalSensitivity = null)
 {
     public static TranslatorSettings Default { get; } = new(
         true, 1.0, SwipeAction.TaskView, SwipeAction.Desktop, SwipeAction.NextApp, SwipeAction.PreviousApp);
@@ -69,9 +69,10 @@ public sealed class InputTranslator(IInputSink sink, Func<TranslatorSettings> se
 
     private void ApplyMove(Move m)
     {
-        var k = settings().PointerSensitivity;
+        var current = settings();
+        var k = current.PointerSensitivity;
         var x = Take(ref _moveX, m.Dx * k);
-        var y = Take(ref _moveY, m.Dy * k);
+        var y = Take(ref _moveY, m.Dy * (current.VerticalSensitivity ?? k));
         if (x != 0 || y != 0) sink.Move(x, y);
     }
 

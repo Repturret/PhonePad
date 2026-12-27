@@ -103,3 +103,21 @@ public class SensitivityTests
         Assert.Equal(new[] { "move 10 -5", "wheel -120 v" }, sink.Calls);
     }
 }
+
+public class AxisSensitivityTests
+{
+    private static string[] Move10(TranslatorSettings settings)
+    {
+        var sink = new FakeSink();
+        new InputTranslator(sink, () => settings).Apply(new Move(10, 10));
+        return sink.Calls;
+    }
+
+    [Fact]
+    public void VerticalHasItsOwnScale() => Assert.Equal(new[] { "move 15 40" },
+        Move10(TranslatorSettings.Default with { PointerSensitivity = 1.5, VerticalSensitivity = 4 }));
+
+    [Fact]
+    public void WithoutAVerticalValueBothFollowTheHorizontalOne() => Assert.Equal(new[] { "move 20 20" },
+        Move10(TranslatorSettings.Default with { PointerSensitivity = 2 }));
+}

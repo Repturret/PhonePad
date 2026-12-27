@@ -52,16 +52,22 @@ internal static class Dialogs
         orientation.Items.AddRange(OrientationNames);
         orientation.SelectedIndex = Math.Max(0, Array.IndexOf(Orientations.All, current.Orientation));
 
-        // The slider works in tenths: 5 is 0.5x, 30 is 3.0x.
-        var sensitivity = new TrackBar
+        // The sliders work in tenths: 5 is 0.5x, 50 is 5.0x.
+        (TrackBar Bar, Label Value) Sensitivity(double initial)
         {
-            Minimum = 5, Maximum = 30, TickFrequency = 5, Width = 220,
-            Value = Math.Clamp((int)Math.Round(t.PointerSensitivity * 10), 5, 30),
-        };
-        var sensitivityValue = Ui.Text("");
-        void ShowSensitivity() => sensitivityValue.Text = $"{sensitivity.Value / 10.0:0.0}배";
-        sensitivity.ValueChanged += (_, _) => ShowSensitivity();
-        ShowSensitivity();
+            var bar = new TrackBar
+            {
+                Minimum = 5, Maximum = 50, TickFrequency = 5, Width = 260,
+                Value = Math.Clamp((int)Math.Round(initial * 10), 5, 50),
+            };
+            var value = Ui.Text("");
+            void Show() => value.Text = $"{bar.Value / 10.0:0.0}배";
+            bar.ValueChanged += (_, _) => Show();
+            Show();
+            return (bar, value);
+        }
+        var (horizontal, horizontalValue) = Sensitivity(t.PointerSensitivity);
+        var (vertical, verticalValue) = Sensitivity(t.VerticalSensitivity ?? t.PointerSensitivity);
         var autoStart = new CheckBox { Text = "Windows 시작 시 자동 실행", Checked = SystemSetup.AutoStart, AutoSize = true };
 
         // Labels share one width so the controls line up.
@@ -76,7 +82,8 @@ internal static class Dialogs
         Form form = null!;
         form = Ui.Dialog("설정",
             Field("폰 화면 방향", orientation),
-            Field("포인터 감도", sensitivity, sensitivityValue),
+            Field("좌우 감도", horizontal, horizontalValue),
+            Field("위아래 감도", vertical, verticalValue),
             natural,
             Field("스크롤 속도", speed),
             Field("세 손가락 위", up),
@@ -88,7 +95,8 @@ internal static class Dialogs
             {
                 save(new TranslatorSettings(natural.Checked, (double)speed.Value,
                     (SwipeAction)up.SelectedIndex, (SwipeAction)down.SelectedIndex,
-                    (SwipeAction)left.SelectedIndex, (SwipeAction)right.SelectedIndex, sensitivity.Value / 10.0),
+                    (SwipeAction)left.SelectedIndex, (SwipeAction)right.SelectedIndex,
+                    horizontal.Value / 10.0, vertical.Value / 10.0),
                     Orientations.All[orientation.SelectedIndex], autoStart.Checked);
                 form.Close();
             }));

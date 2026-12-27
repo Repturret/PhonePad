@@ -38,7 +38,8 @@ public static class SettingsStore
         Translator = s.Translator with
         {
             ScrollSpeed = Math.Clamp(s.Translator.ScrollSpeed, 0.25, 3),
-            PointerSensitivity = Math.Clamp(s.Translator.PointerSensitivity, 0.5, 3),
+            PointerSensitivity = Math.Clamp(s.Translator.PointerSensitivity, 0.5, 5),
+            VerticalSensitivity = s.Translator.VerticalSensitivity is { } v ? Math.Clamp(v, 0.5, 5) : null,
         },
         Orientation = Orientations.All.Contains(s.Orientation) ? s.Orientation : "auto",
     };
