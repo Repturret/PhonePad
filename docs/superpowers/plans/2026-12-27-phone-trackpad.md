@@ -88,6 +88,7 @@ class GestureRecognizer(var config: GestureConfig) {
 - 한 손가락 이동은 10dp를 넘거나 200ms가 지난 뒤부터 내보내며, 억제한 거리는 버린다. 감도는 `Move`에만 곱한다.
 - 두 손가락은 중심 이동 또는 간격 변화가 10dp에 이를 때 정한다. 간격 변화가 더 크면 확대, 아니면 스크롤.
 - 버튼 떼기 대기 중에 두 손가락 이상이 닿으면 먼저 뗀다.
+- 드래그 중 클릭(스펙 "동작 규칙"): 포인터 손가락(10dp 초과 이동 또는 200ms 경과)이 생긴 뒤 닿은 손가락은 x가 더 작으면 `LEFT`, 아니면 `RIGHT`를 누르고 뗄 때 해제한다. 한 번에 하나만. 이 상태는 모두 뗄 때까지 두·세 손가락 제스처로 바뀌지 않으며, 위의 "최대 손가락 수" 규칙보다 우선한다.
 
 - [ ] **Step 1: 실패하는 테스트 작성** — 각 테스트는 프레임 나열 → 기대 `Action` 목록 전체를 비교한다.
 
@@ -98,6 +99,9 @@ class GestureRecognizer(var config: GestureConfig) {
 | `tapThenHoldAndMove_drags` | `true`, `Move`…, 뗄 때 `false` (중간 `false` 없음) |
 | `doubleTap_givesDoubleClick` | `true,false,true,false` |
 | `tapToClickOff_noButtons` | 빈 목록 |
+| `dragPlusLeftTouch_leftButton` / `dragPlusRightTouch_rightButton` | `Move`…, `Button(x,true)`, `Move` 계속, 떼면 `false`; `Scroll` 없음 |
+| `clickFingerTwice_twoClicks` | `true,false,true,false` |
+| `liftPointerFirst_releasesAndGoesQuiet` | `Button(x,false)`, 이후 남은 손가락은 아무것도 내지 않음 |
 | `twoFingerTap_rightClick` | `RIGHT true,false` |
 | `twoFingerParallel_scrolls` / `twoFingerApart_zooms` | `Scroll`만 / `Zoom(d>0)`…`ZoomEnd`; 도중에 종류 불변 |
 | `liftOneOfTwo_noJumpNoRightClick` | 스크롤 후 한 손가락 뗌 → 추가 `Move`/`Scroll`/`Button` 없음 |
