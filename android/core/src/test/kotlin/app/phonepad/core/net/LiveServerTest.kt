@@ -35,6 +35,7 @@ class LiveServerTest {
         delay(4000) // longer than the idle limit: heartbeats must hold the connection
         assertTrue(client.connected.value)
         assertNotNull(client.rttMs.value)
+        assertEquals("landscape", client.orientation.value)
         assertTrue(log.readText().contains("move 7 0"))
         client.close()
         withTimeout(2000) { client.connected.first { !it } }

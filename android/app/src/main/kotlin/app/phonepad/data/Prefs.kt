@@ -13,6 +13,13 @@ class Prefs(context: Context) {
         get() = store.getString("deviceId", null)
             ?: UUID.randomUUID().toString().also { store.edit().putString("deviceId", it).apply() }
 
+    /** Chosen on the PC, kept so it applies before the next connection. */
+    var orientation: String
+        get() = store.getString("orientation", "auto")!!
+        set(value) {
+            store.edit().putString("orientation", value).apply()
+        }
+
     var paired: Paired?
         get() {
             val fp = store.getString("fp", null) ?: return null
@@ -36,8 +43,8 @@ class Prefs(context: Context) {
         }
 
     var gestures: GestureConfig
-        get() = GestureConfig(store.getBoolean("tapToClick", true), store.getFloat("sensitivity", 1f))
+        get() = GestureConfig(store.getBoolean("tapToClick", true))
         set(value) {
-            store.edit().putBoolean("tapToClick", value.tapToClick).putFloat("sensitivity", value.sensitivity).apply()
+            store.edit().putBoolean("tapToClick", value.tapToClick).apply()
         }
 }

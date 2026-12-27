@@ -334,3 +334,34 @@ public sealed class ServerTests : IAsyncLifetime
         await run;
     }
 }
+
+public sealed class ConfigPushTests
+{
+    [Fact]
+    public async Task PhoneGetsConfigAfterWelcomeAndOnEveryChange()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"pp-{Guid.NewGuid():N}.json");
+        using var stop = new CancellationTokenSource();
+        var store = new DeviceStore(path);
+        var token = store.Issue("d-1", "Pixel");
+        var orientation = "portrait";
+        var server = new Server(Certificates.Load(Certificates.CreatePfx()), store, new FakeUi(),
+            new InputTranslator(new FakeSink(), () => TranslatorSettings.Default), "PC", 0,
+            config: () => new Config(orientation));
+        var run = server.RunAsync(stop.Token);
+        await server.PushConfigAsync(); // nobody connected: nothing to do
+
+        using var c = await Client.Connect(server.BoundPort);
+        await c.Send(new Hello(1, "d-1", token));
+        Assert.Equal(new Welcome("PC"), await c.Read());
+        Assert.Equal(new Config("portrait"), await c.Read());
+
+        orientation = "landscape";
+        await server.PushConfigAsync();
+        Assert.Equal(new Config("landscape"), await c.Read());
+
+        stop.Cancel();
+        await run;
+        File.Delete(path);
+    }
+}

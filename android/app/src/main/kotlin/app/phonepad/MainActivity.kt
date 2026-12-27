@@ -1,5 +1,6 @@
 package app.phonepad
 
+import android.content.pm.ActivityInfo
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -25,6 +26,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
+            LaunchedEffect(model.orientation) { requestedOrientation = screenOrientation(model.orientation) }
             MaterialTheme(colorScheme = darkColorScheme()) {
                 Surface {
                     Box(Modifier.safeDrawingPadding()) {
@@ -51,4 +53,12 @@ class MainActivity : ComponentActivity() {
         model.stop()
         super.onStop()
     }
+}
+
+private fun screenOrientation(choice: String) = when (choice) {
+    "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    "landscape" -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+    "portraitReverse" -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+    "landscapeReverse" -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+    else -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
 }

@@ -30,6 +30,7 @@ public static class Ports
 [JsonDerivedType(typeof(Swipe), "swipe")]
 [JsonDerivedType(typeof(Ping), "ping")]
 [JsonDerivedType(typeof(Pong), "pong")]
+[JsonDerivedType(typeof(Config), "config")]
 public abstract record Msg;
 
 public sealed record Discover(int V) : Msg;
@@ -50,6 +51,8 @@ public sealed record Btn(string B, bool Down) : Msg;
 public sealed record Swipe(string Dir) : Msg;
 public sealed record Ping(long Id) : Msg;
 public sealed record Pong(long Id) : Msg;
+/// <summary>PC to phone: settings chosen on the PC that the phone has to apply.</summary>
+public sealed record Config(string Orientation) : Msg;
 
 public sealed class ProtocolException(string message) : Exception(message);
 

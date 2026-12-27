@@ -16,3 +16,4 @@
 {"t":"swipe","dir":"up"}
 {"t":"ping","id":7}
 {"t":"pong","id":7}
+{"t":"config","orientation":"landscape"}

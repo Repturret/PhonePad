@@ -27,11 +27,14 @@ class PadClient(
     @Volatile private var live: Live? = null
     private val _connected = MutableStateFlow(false)
     private val _rttMs = MutableStateFlow<Long?>(null)
+    private val _orientation = MutableStateFlow<String?>(null)
     private val pingIds = AtomicLong()
 
     val connected: StateFlow<Boolean> = _connected
     /** Median of the last few ping round trips. */
     val rttMs: StateFlow<Long?> = _rttMs
+    /** Screen orientation chosen on the PC; null until the PC has sent it. */
+    val orientation: StateFlow<String?> = _orientation
 
     suspend fun connect(host: Host, paired: Paired): Result<Unit> = attempt {
         close()
@@ -156,7 +159,11 @@ class PadClient(
             try {
                 while (true) {
                     val message = connection.read()
-                    if (message is Msg.Pong) roundTrip(session, message.id)
+                    when (message) {
+                        is Msg.Pong -> roundTrip(session, message.id)
+                        is Msg.Config -> _orientation.value = message.orientation
+                        else -> Unit
+                    }
                 }
             } catch (_: IOException) {
                 drop(session)

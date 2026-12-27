@@ -3,7 +3,7 @@ using PhonePad;
 // A PC stand-in for the phone client's tests: approves every pairing and prints input instead of injecting it.
 var store = new DeviceStore(Path.Combine(Path.GetTempPath(), $"phonepad-testhost-{Environment.ProcessId}.json"));
 var cert = Certificates.Load(Certificates.CreatePfx());
-var server = new Server(cert, store, new AutoApprove(), new InputTranslator(new ConsoleSink(), () => TranslatorSettings.Default), "TestHost", 0);
+var server = new Server(cert, store, new AutoApprove(), new InputTranslator(new ConsoleSink(), () => TranslatorSettings.Default), "TestHost", 0, config: () => new Config("landscape"));
 var run = server.RunAsync(CancellationToken.None);
 Console.WriteLine($"PORT={server.BoundPort}");
 Console.WriteLine($"FP={Convert.ToHexStringLower(Certificates.Fingerprint(cert))}");

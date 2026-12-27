@@ -32,7 +32,8 @@ internal sealed class TrayContext : ApplicationContext
         _store = new DeviceStore(Path.Combine(Data, "devices.json"));
         _pairing = new PairingUi(_ui);
         _translator = new InputTranslator(new SendInputSink(), () => _settings.Translator);
-        _server = new Server(cert, _store, _pairing, _translator, Environment.MachineName);
+        _server = new Server(cert, _store, _pairing, _translator, Environment.MachineName,
+            config: () => new Config(_settings.Orientation));
         _server.ConnectedDeviceChanged += name => _ui.BeginInvoke(() => ShowStatus(name));
         _running =
         [
@@ -45,13 +46,14 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("새 기기 페어링", null, (_, _) => _pairing.OpenPairing());
         menu.Items.Add("등록 기기", null, (_, _) => Show(ref _devices, () => Dialogs.Devices(_store, _server)));
-        menu.Items.Add("설정", null, (_, _) => Show(ref _options, () => Dialogs.Settings(_settings, Save)));
+        menu.Items.Add("설정", null, (_, _) => ShowSettings());
         menu.Items.Add("방화벽 허용 다시 설정", null, (_, _) => AddFirewallRules());
         if (!Environment.IsPrivilegedProcess)
             menu.Items.Add("관리자로 다시 시작", null, (_, _) => { if (SystemSetup.RestartElevated()) Exit(); });
         menu.Items.Add("종료", null, (_, _) => Exit());
 
         _icon = new NotifyIcon { Icon = SystemIcons.Application, Text = "PhonePad", ContextMenuStrip = menu, Visible = true };
+        _icon.DoubleClick += (_, _) => ShowSettings();
         if (_store.List().Count == 0) _pairing.OpenPairing();
     }
 
@@ -98,11 +100,14 @@ internal sealed class TrayContext : ApplicationContext
         }
     }
 
-    private void Save(TranslatorSettings translator, bool autoStart)
+    private void ShowSettings() => Show(ref _options, () => Dialogs.Settings(_settings, Save));
+
+    private void Save(TranslatorSettings translator, string orientation, bool autoStart)
     {
-        _settings = _settings with { Translator = translator };
+        _settings = _settings with { Translator = translator, Orientation = orientation };
         SettingsStore.Save(SettingsPath, _settings);
         SystemSetup.AutoStart = autoStart;
+        _ = _server.PushConfigAsync();
     }
 
     private void ShowStatus(string? name)

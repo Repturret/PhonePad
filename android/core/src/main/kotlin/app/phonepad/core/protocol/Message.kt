@@ -32,6 +32,7 @@ sealed interface Msg {
     @Serializable @SerialName("swipe") data class Swipe(val dir: String) : Msg
     @Serializable @SerialName("ping") data class Ping(val id: Long) : Msg
     @Serializable @SerialName("pong") data class Pong(val id: Long) : Msg
+    @Serializable @SerialName("config") data class Config(val orientation: String) : Msg
 }
 
 fun Action.toMsg(): Msg = when (this) {

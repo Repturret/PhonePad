@@ -104,8 +104,7 @@ fun SettingsScreen(model: PadModel, close: () -> Unit) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Text("설정", style = MaterialTheme.typography.headlineSmall)
-        Text("포인터 감도 ${"%.1f".format(config.sensitivity)}", Modifier.padding(top = 16.dp))
-        Slider(config.sensitivity, { model.update(config.copy(sensitivity = it)) }, valueRange = 0.5f..3f)
+        Text("감도와 화면 방향은 PC의 PhonePad 설정 창에서 바꿉니다.", Modifier.padding(vertical = 16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("탭으로 클릭", Modifier.weight(1f))
             Switch(config.tapToClick, { model.update(config.copy(tapToClick = it)) })

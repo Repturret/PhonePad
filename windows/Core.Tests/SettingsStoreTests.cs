@@ -32,3 +32,35 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Equal(@"C:\x\PhonePad.exe", loaded.FirewallRuleFor);
     }
 }
+
+public sealed class PhoneSettingsTests : IDisposable
+{
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"pp-phone-{Guid.NewGuid():N}.json");
+    public void Dispose() => File.Delete(_path);
+
+    [Theory]
+    [InlineData(99, "sideways", 3.0, "auto")]
+    [InlineData(0, null, 0.5, "auto")]
+    [InlineData(1.5, "portraitReverse", 1.5, "portraitReverse")]
+    public void SensitivityAndOrientationAreChecked(double sensitivity, string? orientation, double s, string o)
+    {
+        SettingsStore.Save(_path, AppSettings.Default with
+        {
+            Translator = TranslatorSettings.Default with { PointerSensitivity = sensitivity },
+            Orientation = orientation!,
+        });
+        var loaded = SettingsStore.Load(_path);
+        Assert.Equal(s, loaded.Translator.PointerSensitivity);
+        Assert.Equal(o, loaded.Orientation);
+    }
+
+    [Fact]
+    public void FileFromBeforeTheseSettingsKeepsItsValues()
+    {
+        File.WriteAllText(_path, """{"Translator":{"NaturalScroll":false,"ScrollSpeed":2,"Up":0,"Down":1,"Left":2,"Right":3},"FirewallRuleFor":"x"}""");
+        var loaded = SettingsStore.Load(_path);
+        Assert.Equal(1.0, loaded.Translator.PointerSensitivity);
+        Assert.Equal("auto", loaded.Orientation);
+        Assert.Equal(2.0, loaded.Translator.ScrollSpeed);
+    }
+}

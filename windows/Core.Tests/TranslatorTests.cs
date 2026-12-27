@@ -90,3 +90,16 @@ public class TranslatorTests
         Assert.Empty(_sink.Calls);
     }
 }
+
+public class SensitivityTests
+{
+    [Fact]
+    public void PointerSensitivityScalesMovesOnly()
+    {
+        var sink = new FakeSink();
+        var t = new InputTranslator(sink, () => TranslatorSettings.Default with { PointerSensitivity = 2.5 });
+        t.Apply(new Move(4, -2));
+        t.Apply(new Scroll(0, -40));
+        Assert.Equal(new[] { "move 10 -5", "wheel -120 v" }, sink.Calls);
+    }
+}

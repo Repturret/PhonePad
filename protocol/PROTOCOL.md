@@ -8,12 +8,14 @@
 |---|---|
 | UDP 폰→PC / PC→폰 | `discover{v}` / `here{v,name,port,fp}` |
 | 폰→PC 연결 첫 줄 | `hello{v,deviceId,token}` 또는 `pairStart{v,deviceId,deviceName,commit}` |
-| PC→폰 | `welcome{name}`, `pairChallenge{nc}`, `paired{token}`, `error{code}` |
+| PC→폰 | `welcome{name}`, `pairChallenge{nc}`, `paired{token}`, `error{code}`, `config{orientation}` |
 | 폰→PC 페어링 | `pairReveal{np}`, `pairConfirm{}` |
 | 폰→PC 입력 | `move{dx,dy}`, `scroll{dx,dy}`, `zoom{d}`, `zoomEnd{}`, `btn{b,down}`, `swipe{dir}` |
 | 양방향 | `ping{id}`(폰), `pong{id}`(PC) |
 
 `error.code`: `version`, `auth`, `notPairing`, `pairingFailed`, `rejected`.
+
+`config`는 `welcome`/`paired` 직후와 PC에서 설정을 저장할 때 보낸다. `orientation`: `auto`, `portrait`, `landscape`, `portraitReverse`, `landscapeReverse`.
 
 ## 페어링
 

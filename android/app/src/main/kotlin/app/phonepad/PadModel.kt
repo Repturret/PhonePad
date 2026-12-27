@@ -18,6 +18,7 @@ import app.phonepad.core.protocol.Protocol
 import app.phonepad.data.Prefs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -32,6 +33,8 @@ class PadModel(application: Application) : AndroidViewModel(application) {
 
     var paired by mutableStateOf(prefs.paired)
         private set
+    var orientation by mutableStateOf(prefs.orientation)
+        private set
     var gestures by mutableStateOf(prefs.gestures)
         private set
     var hosts by mutableStateOf(emptyList<Host>())
@@ -44,6 +47,15 @@ class PadModel(application: Application) : AndroidViewModel(application) {
     var code by mutableStateOf<String?>(null)
         private set
     private var answer: CompletableDeferred<Boolean>? = null
+
+    init {
+        viewModelScope.launch {
+            client.orientation.filterNotNull().collect {
+                prefs.orientation = it
+                orientation = it
+            }
+        }
+    }
 
     fun start() {
         val target = paired ?: return search()

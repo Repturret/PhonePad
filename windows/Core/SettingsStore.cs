@@ -3,9 +3,14 @@ using System.Text.Json;
 namespace PhonePad;
 
 /// <param name="FirewallRuleFor">Executable path the firewall rule was last added for.</param>
-public sealed record AppSettings(TranslatorSettings Translator, string? FirewallRuleFor)
+public sealed record AppSettings(TranslatorSettings Translator, string? FirewallRuleFor, string Orientation = "auto")
 {
     public static AppSettings Default { get; } = new(TranslatorSettings.Default, null);
+}
+
+public static class Orientations
+{
+    public static readonly string[] All = ["auto", "portrait", "landscape", "portraitReverse", "landscapeReverse"];
 }
 
 public static class SettingsStore
@@ -30,6 +35,11 @@ public static class SettingsStore
 
     private static AppSettings Clamp(AppSettings s) => s with
     {
-        Translator = s.Translator with { ScrollSpeed = Math.Clamp(s.Translator.ScrollSpeed, 0.25, 3) },
+        Translator = s.Translator with
+        {
+            ScrollSpeed = Math.Clamp(s.Translator.ScrollSpeed, 0.25, 3),
+            PointerSensitivity = Math.Clamp(s.Translator.PointerSensitivity, 0.5, 3),
+        },
+        Orientation = Orientations.All.Contains(s.Orientation) ? s.Orientation : "auto",
     };
 }

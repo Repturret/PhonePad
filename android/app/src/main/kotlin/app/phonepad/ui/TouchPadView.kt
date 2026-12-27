@@ -82,6 +82,11 @@ class TouchPadView(context: Context) : View(context) {
         if (Build.VERSION.SDK_INT >= 29) systemGestureExclusionRects = listOf(Rect(0, 0, width, height))
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        cancel()
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         post(ticker)

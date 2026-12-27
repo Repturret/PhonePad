@@ -24,7 +24,7 @@ public sealed record SessionTimeouts(TimeSpan Auth, TimeSpan Pairing, TimeSpan I
 
 internal sealed record SessionContext(
     byte[] CertFp, DeviceStore Store, IPairingUi Ui, InputTranslator Translator,
-    string PcName, SessionTimeouts Timeouts, SemaphoreSlim PairingSlot,
+    string PcName, SessionTimeouts Timeouts, SemaphoreSlim PairingSlot, Func<Config>? Config,
     Func<Session, Task> Promote, Action<Session> Ended);
 
 /// <summary>One connection, from first message to disconnect.</summary>
@@ -32,6 +32,8 @@ internal sealed class Session(Stream stream, SessionContext context)
 {
     private readonly LineReader _reader = new(stream);
     private readonly CancellationTokenSource _cancel = new();
+    private readonly SemaphoreSlim _writing = new(1);
+    private bool _ready;
     private readonly TaskCompletionSource _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public string? DeviceId { get; private set; }
@@ -79,7 +81,7 @@ internal sealed class Session(Stream stream, SessionContext context)
                 DeviceId = hello.DeviceId;
                 DeviceName = context.Store.List().FirstOrDefault(d => d.Id == hello.DeviceId)?.Name;
                 await context.Promote(this);
-                await SendAsync(new Welcome(context.PcName), ct);
+                await GreetAsync(new Welcome(context.PcName), ct);
                 return true;
             case PairStart start:
                 return await PairAsync(start, ct);
@@ -137,7 +139,7 @@ internal sealed class Session(Stream stream, SessionContext context)
             DeviceId = start.DeviceId;
             DeviceName = name;
             await context.Promote(this);
-            await SendAsync(new Paired(token), ct);
+            await GreetAsync(new Paired(token), ct);
             return true;
         }
         finally
@@ -191,7 +193,58 @@ internal sealed class Session(Stream stream, SessionContext context)
         return line == null ? null : Codec.Decode(line);
     }
 
+    /// <summary>The first reply to an accepted phone, followed by the settings it has to apply.</summary>
+    private async Task GreetAsync(Msg reply, CancellationToken ct)
+    {
+        // One lock over both, so a settings change cannot slip in ahead of the greeting or get lost.
+        await _writing.WaitAsync(ct);
+        try
+        {
+            await WriteAsync(reply, ct);
+            if (context.Config != null) await WriteAsync(context.Config(), ct);
+            _ready = true;
+        }
+        finally
+        {
+            _writing.Release();
+        }
+    }
+
+    /// <summary>Sends the current settings to a phone that has already been greeted.</summary>
+    public async Task PushConfigAsync()
+    {
+        try
+        {
+            await _writing.WaitAsync(_cancel.Token);
+            try
+            {
+                if (_ready && context.Config != null) await WriteAsync(context.Config(), _cancel.Token);
+            }
+            finally
+            {
+                _writing.Release();
+            }
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException)
+        {
+            // The phone gets the settings when it reconnects.
+        }
+    }
+
     private async Task SendAsync(Msg message, CancellationToken ct)
+    {
+        await _writing.WaitAsync(ct);
+        try
+        {
+            await WriteAsync(message, ct);
+        }
+        finally
+        {
+            _writing.Release();
+        }
+    }
+
+    private async Task WriteAsync(Msg message, CancellationToken ct)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(context.Timeouts.Idle);

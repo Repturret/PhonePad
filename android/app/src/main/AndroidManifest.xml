@@ -8,6 +8,10 @@
         android:icon="@drawable/ic_launcher"
         android:label="PhonePad"
         android:theme="@android:style/Theme.Material.NoActionBar">
+        <!-- Android 16 ignores orientation locks on tablets without this. -->
+        <property
+            android:name="android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY"
+            android:value="true" />
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|uiMode"

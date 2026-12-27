@@ -28,7 +28,9 @@ internal static class Dialogs
 
     private static readonly string[] SwipeNames = ["작업 보기", "바탕 화면", "다음 앱", "이전 앱", "없음"];
 
-    public static Form Settings(AppSettings current, Action<TranslatorSettings, bool> save)
+    private static readonly string[] OrientationNames = ["자동 회전", "세로", "가로", "세로 (뒤집기)", "가로 (뒤집기)"];
+
+    public static Form Settings(AppSettings current, Action<TranslatorSettings, string, bool> save)
     {
         var t = current.Translator;
         var natural = new CheckBox { Text = "자연스러운 스크롤 (손가락 방향을 따라감)", Checked = t.NaturalScroll, AutoSize = true };
@@ -45,22 +47,49 @@ internal static class Dialogs
             return box;
         }
         var (up, down, left, right) = (Swipe(t.Up), Swipe(t.Down), Swipe(t.Left), Swipe(t.Right));
+
+        var orientation = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
+        orientation.Items.AddRange(OrientationNames);
+        orientation.SelectedIndex = Math.Max(0, Array.IndexOf(Orientations.All, current.Orientation));
+
+        // The slider works in tenths: 5 is 0.5x, 30 is 3.0x.
+        var sensitivity = new TrackBar
+        {
+            Minimum = 5, Maximum = 30, TickFrequency = 5, Width = 220,
+            Value = Math.Clamp((int)Math.Round(t.PointerSensitivity * 10), 5, 30),
+        };
+        var sensitivityValue = Ui.Text("");
+        void ShowSensitivity() => sensitivityValue.Text = $"{sensitivity.Value / 10.0:0.0}배";
+        sensitivity.ValueChanged += (_, _) => ShowSensitivity();
+        ShowSensitivity();
         var autoStart = new CheckBox { Text = "Windows 시작 시 자동 실행", Checked = SystemSetup.AutoStart, AutoSize = true };
+
+        // Labels share one width so the controls line up.
+        static Control Field(string label, params Control[] controls)
+        {
+            var text = Ui.Text(label);
+            text.MinimumSize = new Size(TextRenderer.MeasureText("세 손가락 오른쪽", text.Font).Width + 12, 0);
+            text.Margin = new Padding(3, 7, 3, 3);
+            return Ui.Row([text, .. controls]);
+        }
 
         Form form = null!;
         form = Ui.Dialog("설정",
+            Field("폰 화면 방향", orientation),
+            Field("포인터 감도", sensitivity, sensitivityValue),
             natural,
-            Ui.Row(Ui.Text("스크롤 속도"), speed),
-            Ui.Row(Ui.Text("세 손가락 위"), up),
-            Ui.Row(Ui.Text("세 손가락 아래"), down),
-            Ui.Row(Ui.Text("세 손가락 왼쪽"), left),
-            Ui.Row(Ui.Text("세 손가락 오른쪽"), right),
+            Field("스크롤 속도", speed),
+            Field("세 손가락 위", up),
+            Field("세 손가락 아래", down),
+            Field("세 손가락 왼쪽", left),
+            Field("세 손가락 오른쪽", right),
             autoStart,
             Ui.Button("저장", () =>
             {
                 save(new TranslatorSettings(natural.Checked, (double)speed.Value,
                     (SwipeAction)up.SelectedIndex, (SwipeAction)down.SelectedIndex,
-                    (SwipeAction)left.SelectedIndex, (SwipeAction)right.SelectedIndex), autoStart.Checked);
+                    (SwipeAction)left.SelectedIndex, (SwipeAction)right.SelectedIndex, sensitivity.Value / 10.0),
+                    Orientations.All[orientation.SelectedIndex], autoStart.Checked);
                 form.Close();
             }));
         return form;

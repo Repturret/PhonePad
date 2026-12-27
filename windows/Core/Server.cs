@@ -18,18 +18,25 @@ public sealed class Server
     private int _unauthenticated;
 
     public Server(X509Certificate2 cert, DeviceStore store, IPairingUi ui, InputTranslator translator,
-        string pcName, int port = Ports.Tcp, SessionTimeouts? timeouts = null)
+        string pcName, int port = Ports.Tcp, SessionTimeouts? timeouts = null, Func<Config>? config = null)
     {
         _cert = cert;
         _port = port;
         _context = new SessionContext(Certificates.Fingerprint(cert), store, ui, translator, pcName,
-            timeouts ?? SessionTimeouts.Default, new SemaphoreSlim(1), PromoteAsync, Ended);
+            timeouts ?? SessionTimeouts.Default, new SemaphoreSlim(1), config, PromoteAsync, Ended);
     }
 
     public int BoundPort { get; private set; }
 
     /// <summary>Name of the connected phone, or null when none is.</summary>
     public event Action<string?>? ConnectedDeviceChanged;
+
+    /// <summary>Tells the connected phone, if any, about changed settings.</summary>
+    public Task PushConfigAsync()
+    {
+        var active = _active;
+        return active == null ? Task.CompletedTask : Task.Run(active.PushConfigAsync);
+    }
 
     public void Disconnect(string deviceId)
     {
