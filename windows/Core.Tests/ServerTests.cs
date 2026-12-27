@@ -1,0 +1,283 @@
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using PhonePad;
+
+public sealed class FakeUi : IPairingUi
+{
+    public bool IsPairingOpen { get; set; }
+    public TaskCompletionSource<bool> Answer { get; } = new();
+    public TaskCompletionSource<string> Code { get; } = new();
+    public Task<bool> ConfirmAsync(string deviceName, string code, CancellationToken ct)
+    {
+        Code.TrySetResult(code);
+        return Answer.Task.WaitAsync(ct);
+    }
+    public void ClosePairing() => IsPairingOpen = false;
+}
+
+public sealed class Client : IDisposable
+{
+    private readonly TcpClient _tcp = new();
+    private SslStream _ssl = null!;
+    private StreamReader _reader = null!;
+    public byte[] CertFp { get; private set; } = [];
+
+    public static async Task<Client> Connect(int port)
+    {
+        var c = new Client();
+        await c._tcp.ConnectAsync(IPAddress.Loopback, port);
+        c._ssl = new SslStream(c._tcp.GetStream(), false, (_, cert, _, _) =>
+        {
+            c.CertFp = SHA256.HashData(cert!.GetRawCertData());
+            return true;
+        });
+        await c._ssl.AuthenticateAsClientAsync("phonepad");
+        c._reader = new StreamReader(c._ssl);
+        return c;
+    }
+
+    public Task Send(Msg m) => Raw(Codec.Encode(m) + "\n");
+    public async Task Raw(string s) => await _ssl.WriteAsync(Encoding.UTF8.GetBytes(s));
+
+    /// <summary>Next message, or null when the server closed the connection.</summary>
+    public async Task<Msg?> Read()
+    {
+        try
+        {
+            var line = await _reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            return line == null ? null : Codec.Decode(line);
+        }
+        catch (IOException) { return null; }
+    }
+
+    public void Dispose() => _tcp.Dispose();
+}
+
+public sealed class ServerTests : IAsyncLifetime
+{
+    private static readonly System.Security.Cryptography.X509Certificates.X509Certificate2 Cert =
+        Certificates.Load(Certificates.CreatePfx());
+
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"pp-{Guid.NewGuid():N}.json");
+    private readonly FakeSink _sink = new();
+    private readonly FakeUi _ui = new();
+    private readonly CancellationTokenSource _stop = new();
+    private DeviceStore _store = null!;
+    private Server _server = null!;
+    private Task _run = null!;
+    private string _token = "";
+
+    public Task InitializeAsync()
+    {
+        _store = new DeviceStore(_path);
+        _token = _store.Issue("d-1", "Pixel");
+        var translator = new InputTranslator(_sink, () => TranslatorSettings.Default);
+        _server = new Server(Cert, _store, _ui, translator, "PC", 0,
+            new SessionTimeouts(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(600)));
+        _run = _server.RunAsync(_stop.Token);
+        return Task.CompletedTask;
+    }
+
+    public async Task DisposeAsync()
+    {
+        _stop.Cancel();
+        await _run;
+        File.Delete(_path);
+    }
+
+    private Task<Client> Open() => Client.Connect(_server.BoundPort);
+
+    private async Task<Client> Authed()
+    {
+        var c = await Open();
+        await c.Send(new Hello(1, "d-1", _token));
+        Assert.Equal(new Welcome("PC"), await c.Read());
+        return c;
+    }
+
+    private async Task Until(Func<bool> condition)
+    {
+        for (var i = 0; i < 200 && !condition(); i++) await Task.Delay(20);
+        Assert.True(condition(), string.Join(", ", _sink.Calls));
+    }
+
+    private static async Task ErrorThenClosed(Client c, string code)
+    {
+        Assert.Equal(new Error(code), await c.Read());
+        Assert.Null(await c.Read());
+    }
+
+    private static async Task<byte[]> StartPairing(Client c, string deviceId = "d-2")
+    {
+        var np = RandomNumberGenerator.GetBytes(32);
+        await c.Send(new PairStart(1, deviceId, "Tab", Convert.ToHexStringLower(PairingCode.Commit(np))));
+        return np;
+    }
+
+    [Fact]
+    public async Task InputBeforeAuthClosesAndSinkUntouched()
+    {
+        using var c = await Open();
+        await c.Send(new Move(10, 10));
+        Assert.Null(await c.Read());
+        Assert.Empty(_sink.Calls);
+    }
+
+    [Fact]
+    public async Task BadTokenIsRejected()
+    {
+        using var c = await Open();
+        await c.Send(new Hello(1, "d-1", new string('0', 64)));
+        await ErrorThenClosed(c, "auth");
+    }
+
+    [Fact]
+    public async Task WrongVersionIsRejected()
+    {
+        using var c = await Open();
+        await c.Send(new Hello(2, "d-1", _token));
+        await ErrorThenClosed(c, "version");
+    }
+
+    [Fact]
+    public async Task PairingClosedIsRejected()
+    {
+        using var c = await Open();
+        await StartPairing(c);
+        await ErrorThenClosed(c, "notPairing");
+    }
+
+    [Fact]
+    public async Task RevealNotMatchingCommitFails()
+    {
+        _ui.IsPairingOpen = true;
+        using var c = await Open();
+        await StartPairing(c);
+        Assert.IsType<PairChallenge>(await c.Read());
+        await c.Send(new PairReveal(new string('a', 64)));
+        await ErrorThenClosed(c, "pairingFailed");
+    }
+
+    [Fact]
+    public async Task SuccessfulPairingShowsSameCodeAndAuthenticates()
+    {
+        _ui.IsPairingOpen = true;
+        using var c = await Open();
+        var np = await StartPairing(c);
+        var nc = Convert.FromHexString(Assert.IsType<PairChallenge>(await c.Read()).Nc);
+        await c.Send(new PairReveal(Convert.ToHexStringLower(np)));
+        Assert.Equal(PairingCode.Compute(c.CertFp, np, nc), await _ui.Code.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        await c.Send(new PairConfirm());
+        _ui.Answer.SetResult(true);
+        var paired = Assert.IsType<Paired>(await c.Read());
+        Assert.True(_store.Verify("d-2", paired.Token));
+        Assert.False(_ui.IsPairingOpen);
+        await c.Send(new Move(3, 0));
+        await Until(() => _sink.Calls.Contains("move 3 0"));
+    }
+
+    [Fact]
+    public async Task PcRejectsStoresNothing()
+    {
+        _ui.IsPairingOpen = true;
+        using var c = await Open();
+        var np = await StartPairing(c);
+        Assert.IsType<PairChallenge>(await c.Read());
+        await c.Send(new PairReveal(Convert.ToHexStringLower(np)));
+        await c.Send(new PairConfirm());
+        _ui.Answer.SetResult(false);
+        await ErrorThenClosed(c, "rejected");
+        Assert.Single(_store.List());
+    }
+
+    [Fact]
+    public async Task PhoneNeverConfirmsStoresNothing()
+    {
+        _ui.IsPairingOpen = true;
+        using var c = await Open();
+        var np = await StartPairing(c);
+        Assert.IsType<PairChallenge>(await c.Read());
+        await c.Send(new PairReveal(Convert.ToHexStringLower(np)));
+        _ui.Answer.SetResult(true);
+        Assert.Null(await c.Read());
+        Assert.Single(_store.List());
+    }
+
+    [Theory]
+    [InlineData("oversize")]
+    [InlineData("invalid")]
+    public async Task BadLineCloses(string kind)
+    {
+        using var c = await Authed();
+        await c.Raw(kind == "oversize" ? new string(' ', 5000) : "{nope\n");
+        Assert.Null(await c.Read());
+    }
+
+    [Fact]
+    public async Task DisconnectWhileButtonDownReleases()
+    {
+        var c = await Authed();
+        await c.Send(new Btn("left", true));
+        await Until(() => _sink.Calls.Contains("button Left down"));
+        c.Dispose();
+        await Until(() => _sink.Calls.Contains("button Left up"));
+    }
+
+    [Fact]
+    public async Task SilenceReleasesAndCloses()
+    {
+        using var c = await Authed();
+        await c.Send(new Btn("left", true));
+        Assert.Null(await c.Read());
+        await Until(() => _sink.Calls.Contains("button Left up"));
+    }
+
+    [Fact]
+    public async Task NewAuthedClientReplacesOldAndReleasesItsButtons()
+    {
+        using var old = await Authed();
+        await old.Send(new Btn("right", true));
+        await Until(() => _sink.Calls.Contains("button Right down"));
+        using var fresh = await Authed();
+        Assert.Contains("button Right up", _sink.Calls);
+        Assert.Null(await old.Read());
+    }
+
+    [Fact]
+    public async Task UnauthedClientDoesNotKickActive()
+    {
+        using var active = await Authed();
+        using var stranger = await Open();
+        await stranger.Send(new Hello(1, "d-9", new string('0', 64)));
+        await ErrorThenClosed(stranger, "auth");
+        await active.Send(new Ping(5));
+        Assert.Equal(new Pong(5), await active.Read());
+    }
+
+    [Fact]
+    public async Task RemovingADeviceCanDropItsConnection()
+    {
+        using var c = await Authed();
+        _server.Disconnect("d-1");
+        Assert.Null(await c.Read());
+    }
+
+    [Fact]
+    public async Task DiscoveryRepliesWithPortAndFingerprint()
+    {
+        var discovery = new Discovery("PC", Certificates.Fingerprint(Cert), 47801, 0);
+        var run = discovery.RunAsync(_stop.Token);
+        using var udp = new UdpClient(AddressFamily.InterNetwork);
+        var to = new IPEndPoint(IPAddress.Loopback, discovery.BoundPort);
+        await udp.SendAsync(Encoding.UTF8.GetBytes("garbage"), to);
+        await udp.SendAsync(Encoding.UTF8.GetBytes(Codec.Encode(new Discover(1))), to);
+        var reply = await udp.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        var here = Assert.IsType<Here>(Codec.Decode(Encoding.UTF8.GetString(reply.Buffer)));
+        Assert.Equal(new Here(1, "PC", 47801, Convert.ToHexStringLower(Certificates.Fingerprint(Cert))), here);
+        _stop.Cancel();
+        await run;
+    }
+}

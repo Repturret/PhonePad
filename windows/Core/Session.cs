@@ -1,0 +1,203 @@
+using System.Security.Cryptography;
+using System.Text;
+
+namespace PhonePad;
+
+public interface IPairingUi
+{
+    bool IsPairingOpen { get; }
+    /// <summary>Shows the code on the PC and returns the user's answer. Cancelled if the phone goes away.</summary>
+    Task<bool> ConfirmAsync(string deviceName, string code, CancellationToken ct);
+    void ClosePairing();
+}
+
+/// <param name="Auth">Time allowed for the first message.</param>
+/// <param name="Pairing">Time allowed for a whole pairing.</param>
+/// <param name="Idle">Silence after which the connection counts as lost.</param>
+public sealed record SessionTimeouts(TimeSpan Auth, TimeSpan Pairing, TimeSpan Idle)
+{
+    public static SessionTimeouts Default { get; } =
+        new(TimeSpan.FromSeconds(5), TimeSpan.FromMinutes(2), TimeSpan.FromSeconds(3));
+}
+
+internal sealed record SessionContext(
+    byte[] CertFp, DeviceStore Store, IPairingUi Ui, InputTranslator Translator,
+    string PcName, SessionTimeouts Timeouts, SemaphoreSlim PairingSlot,
+    Func<Session, Task> Promote, Action<Session> Ended);
+
+/// <summary>One connection, from first message to disconnect.</summary>
+internal sealed class Session(Stream stream, SessionContext context)
+{
+    private readonly LineReader _reader = new(stream);
+    private readonly CancellationTokenSource _cancel = new();
+    private readonly TaskCompletionSource _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public string? DeviceId { get; private set; }
+    public string? DeviceName { get; private set; }
+    public Task Done => _done.Task;
+    public void Close() => _cancel.Cancel();
+
+    public async Task RunAsync(CancellationToken ct)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _cancel.Token);
+        var authenticated = false;
+        try
+        {
+            authenticated = await AuthenticateAsync(linked.Token);
+            if (!authenticated) return;
+            while (await ReadAsync(context.Timeouts.Idle, linked.Token) is { } message)
+            {
+                linked.Token.ThrowIfCancellationRequested();
+                if (message is Ping ping) await SendAsync(new Pong(ping.Id), linked.Token);
+                else context.Translator.Apply(message);
+            }
+        }
+        catch (Exception e) when (e is ProtocolException or IOException or OperationCanceledException or ObjectDisposedException)
+        {
+            // Every one of these ends the connection the same way.
+        }
+        finally
+        {
+            if (authenticated)
+            {
+                context.Translator.ReleaseAll();
+                context.Ended(this);
+            }
+            _done.TrySetResult();
+        }
+    }
+
+    private async Task<bool> AuthenticateAsync(CancellationToken ct)
+    {
+        switch (await ReadAsync(context.Timeouts.Auth, ct))
+        {
+            case Hello hello:
+                if (hello.V != Ports.Version) return await RefuseAsync("version", ct);
+                if (!context.Store.Verify(hello.DeviceId, hello.Token)) return await RefuseAsync("auth", ct);
+                DeviceId = hello.DeviceId;
+                DeviceName = context.Store.List().FirstOrDefault(d => d.Id == hello.DeviceId)?.Name;
+                await context.Promote(this);
+                await SendAsync(new Welcome(context.PcName), ct);
+                return true;
+            case PairStart start:
+                return await PairAsync(start, ct);
+            default:
+                return false;
+        }
+    }
+
+    private async Task<bool> PairAsync(PairStart start, CancellationToken ct)
+    {
+        if (start.V != Ports.Version) return await RefuseAsync("version", ct);
+        if (!context.Ui.IsPairingOpen) return await RefuseAsync("notPairing", ct);
+        if (!await context.PairingSlot.WaitAsync(0, ct)) return await RefuseAsync("notPairing", ct);
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(context.Timeouts.Pairing);
+
+            var commit = FromHex(start.Commit);
+            var nc = RandomNumberGenerator.GetBytes(32);
+            await SendAsync(new PairChallenge(Convert.ToHexStringLower(nc)), limit.Token);
+            if (await ReadAsync(context.Timeouts.Idle, limit.Token) is not PairReveal reveal) return false;
+            var np = FromHex(reveal.Np);
+            if (!CryptographicOperations.FixedTimeEquals(PairingCode.Commit(np), commit))
+                return await RefuseAsync("pairingFailed", ct);
+
+            var name = Clean(start.DeviceName);
+            using var dialog = CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
+            try
+            {
+                if (!await BothConfirmAsync(name, PairingCode.Compute(context.CertFp, np, nc), dialog.Token))
+                    return false;
+            }
+            catch (PairingRejected)
+            {
+                context.Ui.ClosePairing();
+                return await RefuseAsync("rejected", ct);
+            }
+            finally
+            {
+                dialog.Cancel();
+            }
+
+            context.Ui.ClosePairing();
+            var token = context.Store.Issue(start.DeviceId, name);
+            DeviceId = start.DeviceId;
+            DeviceName = name;
+            await context.Promote(this);
+            await SendAsync(new Paired(token), ct);
+            return true;
+        }
+        finally
+        {
+            context.PairingSlot.Release();
+        }
+    }
+
+    private sealed class PairingRejected : Exception;
+
+    /// <summary>Waits for the PC user and the phone user, answering pings meanwhile.</summary>
+    private async Task<bool> BothConfirmAsync(string name, string code, CancellationToken ct)
+    {
+        var pc = context.Ui.ConfirmAsync(name, code, ct);
+        var read = ReadAsync(context.Timeouts.Idle, ct);
+        bool pcAccepted = false, phoneAccepted = false;
+        while (!pcAccepted || !phoneAccepted)
+        {
+            if (!pcAccepted) await Task.WhenAny(pc, read);
+            else await read;
+
+            if (!pcAccepted && pc.IsCompleted)
+            {
+                if (!await pc) throw new PairingRejected();
+                pcAccepted = true;
+                continue;
+            }
+
+            switch (await read)
+            {
+                case null: return false;
+                case PairConfirm: phoneAccepted = true; break;
+                case Ping ping: await SendAsync(new Pong(ping.Id), ct); break;
+                default: return false;
+            }
+            if (!pcAccepted || !phoneAccepted) read = ReadAsync(context.Timeouts.Idle, ct);
+        }
+        return true;
+    }
+
+    private async Task<Msg?> ReadAsync(TimeSpan timeout, CancellationToken ct)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(timeout);
+        var line = await _reader.ReadAsync(limit.Token);
+        return line == null ? null : Codec.Decode(line);
+    }
+
+    private async Task SendAsync(Msg message, CancellationToken ct)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(context.Timeouts.Idle);
+        await stream.WriteAsync(Encoding.UTF8.GetBytes(Codec.Encode(message) + "\n"), limit.Token);
+        await stream.FlushAsync(limit.Token);
+    }
+
+    private async Task<bool> RefuseAsync(string code, CancellationToken ct)
+    {
+        await SendAsync(new Error(code), ct);
+        return false;
+    }
+
+    private static byte[] FromHex(string hex)
+    {
+        if (hex.Length == 64 && hex.All(char.IsAsciiHexDigit)) return Convert.FromHexString(hex);
+        throw new ProtocolException("expected 32 bytes of hex");
+    }
+
+    private static string Clean(string name)
+    {
+        var text = new string(name.Where(c => !char.IsControl(c)).Take(40).ToArray()).Trim();
+        return text.Length == 0 ? "?" : text;
+    }
+}
