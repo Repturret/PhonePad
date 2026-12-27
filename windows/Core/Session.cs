@@ -9,6 +9,8 @@ public interface IPairingUi
     /// <summary>Shows the code on the PC and returns the user's answer. Cancelled if the phone goes away.</summary>
     Task<bool> ConfirmAsync(string deviceName, string code, CancellationToken ct);
     void ClosePairing();
+    /// <summary>A pairing got as far as the challenge and then stopped. Tell the user.</summary>
+    void PairingAborted();
 }
 
 /// <param name="Auth">Time allowed for the first message.</param>
@@ -91,13 +93,20 @@ internal sealed class Session(Stream stream, SessionContext context)
         if (start.V != Ports.Version) return await RefuseAsync("version", ct);
         if (!context.Ui.IsPairingOpen) return await RefuseAsync("notPairing", ct);
         if (!await context.PairingSlot.WaitAsync(0, ct)) return await RefuseAsync("notPairing", ct);
+        var challenged = false;
+        var finished = false;
         try
         {
+            // Checked again under the slot: the previous holder may just have closed pairing.
+            if (!context.Ui.IsPairingOpen) return await RefuseAsync("notPairing", ct);
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
             limit.CancelAfter(context.Timeouts.Pairing);
 
             var commit = FromHex(start.Commit);
             var nc = RandomNumberGenerator.GetBytes(32);
+            // From here the other side can work out the code, so this is the one attempt: otherwise a
+            // man in the middle could drop and retry until the two screens happen to show the same digits.
+            challenged = true;
             await SendAsync(new PairChallenge(Convert.ToHexStringLower(nc)), limit.Token);
             if (await ReadAsync(context.Timeouts.Idle, limit.Token) is not PairReveal reveal) return false;
             var np = FromHex(reveal.Np);
@@ -113,6 +122,7 @@ internal sealed class Session(Stream stream, SessionContext context)
             }
             catch (PairingRejected)
             {
+                finished = true;
                 context.Ui.ClosePairing();
                 return await RefuseAsync("rejected", ct);
             }
@@ -122,6 +132,7 @@ internal sealed class Session(Stream stream, SessionContext context)
             }
 
             context.Ui.ClosePairing();
+            finished = true;
             var token = context.Store.Issue(start.DeviceId, name);
             DeviceId = start.DeviceId;
             DeviceName = name;
@@ -131,6 +142,11 @@ internal sealed class Session(Stream stream, SessionContext context)
         }
         finally
         {
+            if (challenged && !finished)
+            {
+                context.Ui.ClosePairing();
+                context.Ui.PairingAborted();
+            }
             context.PairingSlot.Release();
         }
     }

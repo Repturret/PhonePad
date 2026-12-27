@@ -12,13 +12,24 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
 
+/** What [PadClient] needs from a connection. No call here may be made on an Android UI thread. */
+interface Link {
+    val fingerprint: String
+    fun read(): Msg
+    fun write(message: Msg)
+    fun close()
+}
+
 /** One TLS connection. The server is identified by the SHA-256 of its certificate, not by a CA. */
-internal class Connection private constructor(private val socket: SSLSocket, val fingerprint: String) {
+internal class Connection private constructor(
+    private val socket: SSLSocket,
+    override val fingerprint: String,
+) : Link {
     private val input = BufferedInputStream(socket.inputStream)
     private val output = socket.outputStream
 
     /** Next message; throws when the connection ends or stays silent too long. */
-    fun read(): Msg {
+    override fun read(): Msg {
         val line = ByteArrayOutputStream()
         while (true) {
             val b = input.read()
@@ -31,12 +42,12 @@ internal class Connection private constructor(private val socket: SSLSocket, val
     }
 
     @Synchronized
-    fun write(message: Msg) {
+    override fun write(message: Msg) {
         output.write((Codec.encode(message) + "\n").toByteArray())
         output.flush()
     }
 
-    fun close() {
+    override fun close() {
         // Closing the TCP socket underneath unblocks a reader on every platform.
         try {
             socket.close()

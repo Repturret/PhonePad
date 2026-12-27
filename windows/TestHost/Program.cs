@@ -18,6 +18,7 @@ sealed class AutoApprove : IPairingUi
         return Task.FromResult(true);
     }
     public void ClosePairing() { }
+    public void PairingAborted() { }
 }
 
 sealed class ConsoleSink : IInputSink

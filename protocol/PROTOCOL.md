@@ -23,6 +23,8 @@
 4. 양쪽이 SHA-256(fp ‖ np ‖ nc) 앞 4바이트(big-endian, unsigned) mod 1,000,000을 6자리로 표시한다. `fp`는 서버 인증서 DER의 SHA-256.
 5. 폰에서 허용하면 `pairConfirm`. PC에서도 허용해야 `paired{token}`. 이 연결은 곧바로 인증 상태가 된다.
 
+`pairChallenge`를 보낸 뒤 페어링이 성공이나 PC의 거절로 끝나지 않으면 PC는 페어링 모드를 닫는다 (시도는 한 번).
+
 예제값은 `pairing-vector.json`.
 
 ## 연결 유지

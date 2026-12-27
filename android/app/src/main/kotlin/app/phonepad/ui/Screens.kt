@@ -1,5 +1,6 @@
 package app.phonepad.ui
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
@@ -13,9 +14,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import app.phonepad.PadModel
 
 @Composable
@@ -23,6 +28,7 @@ fun TrackpadScreen(model: PadModel, openSettings: () -> Unit) {
     val connected by model.connected.collectAsState()
     var pad by remember { mutableStateOf<TouchPadView?>(null) }
     LaunchedEffect(connected) { if (!connected) pad?.cancel() }
+    Immersive()
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -122,5 +128,21 @@ private fun openTethering(context: Context) {
         } catch (_: Exception) {
             // Not every maker ships the direct screen.
         }
+    }
+}
+
+/**
+ * Hides the system bars while the pad is shown. Without this, Android turns swipes near the edges into
+ * Back and Home; a swipe from an edge still brings the bars up for a moment.
+ */
+@Composable
+private fun Immersive() {
+    val window = (LocalContext.current as Activity).window
+    val view = LocalView.current
+    DisposableEffect(window, view) {
+        val bars = WindowCompat.getInsetsController(window, view)
+        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose { bars.show(WindowInsetsCompat.Type.systemBars()) }
     }
 }

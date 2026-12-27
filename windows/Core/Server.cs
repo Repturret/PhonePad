@@ -34,7 +34,8 @@ public sealed class Server
     public void Disconnect(string deviceId)
     {
         lock (_sessions)
-            foreach (var session in _sessions.Where(s => s.DeviceId == deviceId))
+            // A copy: closing can end a session, and remove it, before Close returns.
+            foreach (var session in _sessions.Where(s => s.DeviceId == deviceId).ToList())
                 session.Close();
     }
 
@@ -44,7 +45,8 @@ public sealed class Server
         var listener = new TcpListener(IPAddress.Any, _port);
         listener.Start();
         BoundPort = ((IPEndPoint)listener.LocalEndpoint).Port;
-        return AcceptAsync(listener, ct);
+        // Off the caller's thread: a UI thread that is busy or blocked must not stall input.
+        return Task.Run(() => AcceptAsync(listener, ct));
     }
 
     private async Task AcceptAsync(TcpListener listener, CancellationToken ct)

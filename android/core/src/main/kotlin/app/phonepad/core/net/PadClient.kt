@@ -15,8 +15,10 @@ private const val IDLE_MS = 3000
 private const val PING_MS = 1000L
 
 /** The phone's side of one PC connection. Safe to call from any thread. */
-class PadClient {
-    private class Live(val connection: Connection) {
+class PadClient(
+    private val open: (address: String, port: Int, expectedFp: String?, timeoutMs: Int) -> Link = Connection::open,
+) {
+    private class Live(val connection: Link) {
         val queue = SendQueue()
         val sent = ConcurrentHashMap<Long, Long>()
         val trips = ArrayDeque<Long>()
@@ -34,7 +36,7 @@ class PadClient {
     suspend fun connect(host: Host, paired: Paired): Result<Unit> = attempt {
         close()
         withContext(Dispatchers.IO) {
-            val connection = Connection.open(host.address, host.port, paired.fp, IDLE_MS)
+            val connection = open(host.address, host.port, paired.fp, IDLE_MS)
             try {
                 connection.write(Msg.Hello(Protocol.VERSION, paired.deviceId, paired.token))
                 when (val reply = connection.read()) {
@@ -49,7 +51,10 @@ class PadClient {
         }
     }
 
-    /** [showCode] shows the six digits and returns the user's answer; it is cancelled if the PC ends first. */
+    /**
+     * [showCode] shows the six digits and returns the user's answer; it runs in the caller's context and
+     * is cancelled if the PC ends first. Everything else runs on [Dispatchers.IO].
+     */
     suspend fun pair(
         host: Host,
         deviceId: String,
@@ -57,58 +62,57 @@ class PadClient {
         showCode: suspend (String) -> Boolean,
     ): Result<Paired> = attempt {
         close()
-        val connection = withContext(Dispatchers.IO) {
-            Connection.open(host.address, host.port, host.fp, IDLE_MS)
-        }
-        try {
-            coroutineScope {
-                val np = ByteArray(32).also { SecureRandom().nextBytes(it) }
-                val nc = withContext(Dispatchers.IO) {
+        val caller = currentCoroutineContext().minusKey(Job)
+        withContext(Dispatchers.IO) {
+            val connection = open(host.address, host.port, host.fp, IDLE_MS)
+            try {
+                coroutineScope {
+                    val np = ByteArray(32).also { SecureRandom().nextBytes(it) }
                     connection.write(
                         Msg.PairStart(Protocol.VERSION, deviceId, deviceName, PairingCode.commit(np).toHex()),
                     )
                     val challenge = connection.read()
                     if (challenge is Msg.Error) throw Refused(challenge.code)
-                    val value = (challenge as? Msg.PairChallenge)?.nc ?: throw ProtocolException("unexpected reply")
+                    val nc = (challenge as? Msg.PairChallenge)?.nc?.hexToBytes()
+                        ?: throw ProtocolException("unexpected reply")
                     connection.write(Msg.PairReveal(np.toHex()))
-                    value.hexToBytes()
-                }
-                val code = PairingCode.compute(connection.fingerprint.hexToBytes(), np, nc)
+                    val code = PairingCode.compute(connection.fingerprint.hexToBytes(), np, nc)
 
-                var declined = false
-                val answer = launch {
-                    if (showCode(code)) {
-                        withContext(Dispatchers.IO) { connection.write(Msg.PairConfirm) }
-                    } else {
-                        declined = true
-                        connection.close()
-                    }
-                }
-                val pinger = launch(Dispatchers.IO) {
-                    while (isActive) {
-                        delay(PING_MS)
-                        try {
-                            connection.write(Msg.Ping(pingIds.incrementAndGet()))
-                        } catch (_: IOException) {
-                            break
+                    var declined = false
+                    val answer = launch {
+                        if (withContext(caller) { showCode(code) }) {
+                            connection.write(Msg.PairConfirm)
+                        } else {
+                            declined = true
+                            connection.close()
                         }
                     }
+                    val pinger = launch {
+                        while (isActive) {
+                            delay(PING_MS)
+                            try {
+                                connection.write(Msg.Ping(pingIds.incrementAndGet()))
+                            } catch (_: IOException) {
+                                break
+                            }
+                        }
+                    }
+                    try {
+                        val token = awaitToken(connection)
+                        pinger.cancelAndJoin()
+                        start(connection)
+                        Paired(connection.fingerprint, deviceId, token, host.name, host.address)
+                    } catch (e: IOException) {
+                        throw if (declined) Refused("rejected") else e
+                    } finally {
+                        answer.cancel()
+                        pinger.cancel()
+                    }
                 }
-                try {
-                    val token = withContext(Dispatchers.IO) { awaitToken(connection) }
-                    pinger.cancelAndJoin()
-                    start(connection)
-                    Paired(connection.fingerprint, deviceId, token, host.name, host.address)
-                } catch (e: IOException) {
-                    throw if (declined) Refused("rejected") else e
-                } finally {
-                    answer.cancel()
-                    pinger.cancel()
-                }
+            } catch (e: Throwable) {
+                connection.close()
+                throw e
             }
-        } catch (e: Throwable) {
-            connection.close()
-            throw e
         }
     }
 
@@ -120,7 +124,7 @@ class PadClient {
         live?.let(::drop)
     }
 
-    private fun awaitToken(connection: Connection): String {
+    private fun awaitToken(connection: Link): String {
         while (true) {
             when (val message = connection.read()) {
                 is Msg.Pong -> Unit
@@ -131,7 +135,7 @@ class PadClient {
         }
     }
 
-    private fun start(connection: Connection) {
+    private fun start(connection: Link) {
         val session = Live(connection)
         synchronized(this) {
             live?.let(::drop)

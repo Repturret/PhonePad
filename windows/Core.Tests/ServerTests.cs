@@ -16,6 +16,8 @@ public sealed class FakeUi : IPairingUi
         return Answer.Task.WaitAsync(ct);
     }
     public void ClosePairing() => IsPairingOpen = false;
+    public int Aborted;
+    public void PairingAborted() => Interlocked.Increment(ref Aborted);
 }
 
 public sealed class Client : IDisposable
@@ -159,6 +161,57 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.IsType<PairChallenge>(await c.Read());
         await c.Send(new PairReveal(new string('a', 64)));
         await ErrorThenClosed(c, "pairingFailed");
+    }
+
+    [Theory]
+    [InlineData("drop")]
+    [InlineData("wrongReveal")]
+    public async Task OneAbandonedAttemptEndsPairingMode(string how)
+    {
+        _ui.IsPairingOpen = true;
+        var first = await Open();
+        await StartPairing(first);
+        Assert.IsType<PairChallenge>(await first.Read());
+        if (how == "drop") first.Dispose();
+        else await first.Send(new PairReveal(new string('a', 64)));
+        await Until(() => !_ui.IsPairingOpen && _ui.Aborted == 1);
+
+        using var second = await Open();
+        await StartPairing(second);
+        await ErrorThenClosed(second, "notPairing");
+        first.Dispose();
+    }
+
+    private sealed class NeverRuns : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state) { }
+    }
+
+    [Fact]
+    public async Task ServerAndDiscoveryDoNotUseTheCallersThread()
+    {
+        var translator = new InputTranslator(_sink, () => TranslatorSettings.Default);
+        var server = new Server(Cert, _store, _ui, translator, "PC", 0);
+        var discovery = new Discovery("PC", Certificates.Fingerprint(Cert), 47801, 0);
+        var previous = SynchronizationContext.Current;
+        Task serving, answering;
+        SynchronizationContext.SetSynchronizationContext(new NeverRuns());
+        try
+        {
+            serving = server.RunAsync(_stop.Token);
+            answering = discovery.RunAsync(_stop.Token);
+        }
+        finally { SynchronizationContext.SetSynchronizationContext(previous); }
+
+        using var c = await Client.Connect(server.BoundPort).WaitAsync(TimeSpan.FromSeconds(5));
+        await c.Send(new Hello(1, "d-1", _token));
+        Assert.Equal(new Welcome("PC"), await c.Read());
+        using var udp = new UdpClient(AddressFamily.InterNetwork);
+        await udp.SendAsync(Encoding.UTF8.GetBytes(Codec.Encode(new Discover(1))),
+            new IPEndPoint(IPAddress.Loopback, discovery.BoundPort));
+        await udp.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        _stop.Cancel();
+        await Task.WhenAll(serving, answering).WaitAsync(TimeSpan.FromSeconds(5));
     }
 
     [Fact]

@@ -13,7 +13,7 @@ public sealed class Discovery(string pcName, byte[] certFp, int tcpPort, int udp
     {
         var udp = new UdpClient(new IPEndPoint(IPAddress.Any, udpPort));
         BoundPort = ((IPEndPoint)udp.Client.LocalEndPoint!).Port;
-        return AnswerAsync(udp, ct);
+        return Task.Run(() => AnswerAsync(udp, ct));
     }
 
     private async Task AnswerAsync(UdpClient udp, CancellationToken ct)

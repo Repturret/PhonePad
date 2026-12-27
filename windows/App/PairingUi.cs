@@ -24,6 +24,14 @@ internal sealed class PairingUi(Control ui) : IPairingUi
         ui.BeginInvoke(() => _waiting?.Close());
     }
 
+    public void PairingAborted() => ui.BeginInvoke(() =>
+    {
+        _waiting?.Close();
+        _waiting = Ui.Dialog("페어링 중단",
+            Ui.Text("페어링이 끝까지 진행되지 않아 페어링 모드를 닫았습니다.\n직접 취소한 것이 아니라면 네트워크를 확인하고, 다시 하려면 트레이에서 '새 기기 페어링'을 누르세요."));
+        _waiting.Show();
+    });
+
     public Task<bool> ConfirmAsync(string deviceName, string code, CancellationToken ct)
     {
         var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
