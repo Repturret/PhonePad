@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
@@ -19,13 +20,13 @@ public sealed class Server
 
     public Server(X509Certificate2 cert, DeviceStore store, IPairingUi ui, InputTranslator translator,
         string pcName, int port = Ports.Tcp, SessionTimeouts? timeouts = null, Func<Config>? config = null,
-        Action<string>? log = null, Func<bool>? tapToClick = null)
+        Action<string>? log = null, Func<bool>? tapToClick = null, Func<IPAddress, Task<bool>>? reachable = null)
     {
         _cert = cert;
         _port = port;
         _context = new SessionContext(Certificates.Fingerprint(cert), store, ui, translator, pcName,
             timeouts ?? SessionTimeouts.Default, new SemaphoreSlim(1), config, log ?? (_ => { }),
-            tapToClick ?? (() => true), PromoteAsync, Ended);
+            tapToClick ?? (() => true), reachable ?? AnswersPingAsync, PromoteAsync, Ended);
     }
 
     public int BoundPort { get; private set; }
@@ -110,7 +111,8 @@ public sealed class Server
                     await ssl.AuthenticateAsServerAsync(
                         new SslServerAuthenticationOptions { ServerCertificate = _cert }, limit.Token);
                 }
-                session = new Session(ssl, _context with
+                var address = (client.Client.RemoteEndPoint as IPEndPoint)?.Address ?? IPAddress.None;
+                session = new Session(ssl, address, _context with
                 {
                     Promote = async s => { Uncount(); await PromoteAsync(s); },
                 });
@@ -127,6 +129,19 @@ public sealed class Server
             Uncount();
             if (session != null)
                 lock (_sessions) _sessions.Remove(session);
+        }
+    }
+
+    private static async Task<bool> AnswersPingAsync(IPAddress address)
+    {
+        try
+        {
+            using var ping = new System.Net.NetworkInformation.Ping();
+            return (await ping.SendPingAsync(address, 1000)).Status == IPStatus.Success;
+        }
+        catch (PingException)
+        {
+            return false;
         }
     }
 

@@ -26,10 +26,11 @@ public sealed record SessionTimeouts(TimeSpan Auth, TimeSpan Pairing, TimeSpan I
 internal sealed record SessionContext(
     byte[] CertFp, DeviceStore Store, IPairingUi Ui, InputTranslator Translator,
     string PcName, SessionTimeouts Timeouts, SemaphoreSlim PairingSlot, Func<Config>? Config, Action<string> Log, Func<bool> TapToClick,
+    Func<System.Net.IPAddress, Task<bool>> Reachable,
     Func<Session, Task> Promote, Action<Session> Ended);
 
 /// <summary>One connection, from first message to disconnect.</summary>
-internal sealed class Session(Stream stream, SessionContext context)
+internal sealed class Session(Stream stream, System.Net.IPAddress address, SessionContext context)
 {
     private readonly LineReader _reader = new(stream);
     private readonly CancellationTokenSource _cancel = new();
@@ -47,11 +48,12 @@ internal sealed class Session(Stream stream, SessionContext context)
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _cancel.Token);
         var authenticated = false;
         var reason = "폰이 연결을 닫음";
+        var silent = false;
         try
         {
             authenticated = await AuthenticateAsync(linked.Token);
             if (!authenticated) return;
-            context.Log($"연결됨: {DeviceName}");
+            context.Log($"연결됨: {DeviceName} ({address})");
             await ServeAsync(linked.Token);
         }
         catch (ProtocolException e)
@@ -60,6 +62,7 @@ internal sealed class Session(Stream stream, SessionContext context)
         }
         catch (OperationCanceledException)
         {
+            silent = !ct.IsCancellationRequested && !_cancel.IsCancellationRequested;
             reason = ct.IsCancellationRequested ? "PC 프로그램 종료"
                 : _cancel.IsCancellationRequested ? "다른 연결로 교체되었거나 등록이 삭제됨"
                 : $"{context.Timeouts.Idle.TotalSeconds:0.#}초 동안 응답 없음";
@@ -73,11 +76,19 @@ internal sealed class Session(Stream stream, SessionContext context)
             if (authenticated)
             {
                 context.Log($"끊김: {DeviceName} - {reason}");
+                if (silent) _ = ReportReachabilityAsync();
                 context.Translator.ReleaseAll();
                 context.Ended(this);
             }
             _done.TrySetResult();
         }
+    }
+
+    /// <summary>After a silence: is it the network that went away, or only the app that stopped talking?</summary>
+    private async Task ReportReachabilityAsync()
+    {
+        var answers = await context.Reachable(address);
+        context.Log($"폰 주소 {address}: 네트워크 응답 {(answers ? "있음 (앱 쪽이 멈춤)" : "없음 (연결 경로가 끊김)")}");
     }
 
     private async Task ServeAsync(CancellationToken ct)

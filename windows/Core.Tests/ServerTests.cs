@@ -403,7 +403,7 @@ public sealed class ShortOutageTests : IAsyncLifetime
             new InputTranslator(_sink, () => TranslatorSettings.Default), "PC", 0,
             new SessionTimeouts(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(2500),
                 TimeSpan.FromMilliseconds(400)),
-            log: line => { lock (_log) _log.Add(line); });
+            log: line => { lock (_log) _log.Add(line); }, reachable: _ => Task.FromResult(false));
         _run = _server.RunAsync(_stop.Token);
         return Task.CompletedTask;
     }
@@ -429,6 +429,15 @@ public sealed class ShortOutageTests : IAsyncLifetime
     {
         for (var i = 0; i < 300 && !condition(); i++) await Task.Delay(20);
         Assert.True(condition(), string.Join(", ", _sink.Calls) + " | " + Log());
+    }
+
+    [Fact]
+    public async Task TheLogSaysWhereThePhoneWasAndWhetherItStillAnsweredAfterASilence()
+    {
+        using var c = await Authed();
+        await Until(() => Log().Contains("연결됨: Pixel (127.0.0.1)"));
+        await Until(() => Log().Contains("끊김: Pixel - 2.5초 동안 응답 없음"));
+        await Until(() => Log().Contains("폰 주소 127.0.0.1: 네트워크 응답 없음"));
     }
 
     [Fact]

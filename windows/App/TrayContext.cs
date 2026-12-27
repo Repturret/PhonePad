@@ -56,7 +56,7 @@ internal sealed class TrayContext : ApplicationContext
             menu.Items.Add("관리자로 다시 시작", null, (_, _) => { if (SystemSetup.RestartElevated()) Exit(); });
         menu.Items.Add("종료", null, (_, _) => Exit());
 
-        _icon = new NotifyIcon { Icon = SystemIcons.Application, Text = "PhonePad", ContextMenuStrip = menu, Visible = true };
+        _icon = new NotifyIcon { Icon = TrayIcon(), Text = "PhonePad", ContextMenuStrip = menu, Visible = true };
         _icon.DoubleClick += (_, _) => ShowSettings();
         if (_store.List().Count == 0) _pairing.OpenPairing();
     }
@@ -77,6 +77,12 @@ internal sealed class TrayContext : ApplicationContext
         Directory.CreateDirectory(Data);
         File.WriteAllBytes(path, ProtectedData.Protect(pfx, null, DataProtectionScope.CurrentUser));
         return Certificates.Load(pfx);
+    }
+
+    private static Icon TrayIcon()
+    {
+        using var stream = typeof(TrayContext).Assembly.GetManifestResourceStream("app.ico")!;
+        return new Icon(stream, SystemInformation.SmallIconSize);
     }
 
     /// <summary>Runs before listening, so Windows never shows its own prompt and creates a block rule.</summary>

@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <!-- The tray uses the same drawing as the exe and the phone app. -->
+    <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
     <ProjectReference Include="..\Core\Core.csproj" />
   </ItemGroup>
 
@@ -13,6 +15,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>app.ico</ApplicationIcon>
   </PropertyGroup>
 
 </Project>
