@@ -87,10 +87,61 @@ class GestureRecognizerTest {
         expect(down(LEFT), up(LEFT), down(LEFT), up(LEFT))
     }
 
-    @Test fun liftPointerFirst_releasesAndGoesQuiet() {
-        at(0, f(1, 200f)); at(16, f(1, 220f)); at(32, f(1, 220f), f(2, 100f))
-        at(48, f(2, 100f)); at(64, f(2, 180f)); at(80); tick(500)
-        expect(down(LEFT), up(LEFT))
+    /** Finger 1 steers from x=200 and finger 2 holds a button from [clickX]. */
+    private fun holding(clickX: Float, button: MouseButton) {
+        at(0, f(1, 200f)); at(16, f(1, 220f)); at(32, f(1, 220f), f(2, clickX))
+        expect(down(button))
+    }
+
+    @Test fun liftPointerWhileHolding_keepsTheButtonAndANewFingerCarriesOn() {
+        holding(100f, LEFT)
+        at(48, f(2, 100f)); tick(2000)
+        expect()
+        at(2016, f(2, 100f), f(3, 300f)); at(2032, f(2, 100f), f(3, 330f)); at(2048, f(2, 100f))
+        at(2064, f(2, 100f), f(1, 60f)); at(2080, f(2, 100f), f(1, 60f, 125f))
+        expect(Move(30f, 0f), Move(0f, 25f))
+        at(2096, f(1, 60f, 125f)); at(2112)
+        expect(up(LEFT))
+    }
+
+    @Test fun thirdFingerTakesOverWhileTheFirstStillRests() {
+        holding(340f, RIGHT)
+        at(48, f(1, 220f), f(2, 340f), f(3, 50f))
+        at(64, f(1, 225f), f(2, 340f), f(3, 90f))
+        expect(Move(40f, 0f))
+    }
+
+    @Test fun restingFingerResumesWhenTheThirdLifts() {
+        holding(100f, LEFT)
+        at(48, f(1, 220f), f(2, 100f), f(3, 300f)); at(64, f(1, 220f), f(2, 100f))
+        expect()
+        at(80, f(1, 250f), f(2, 100f))
+        expect(Move(30f, 0f))
+    }
+
+    @Test fun restingFingerDoesNotBecomeAClickWhenTheHoldEnds() {
+        holding(100f, LEFT)
+        at(48, f(1, 220f), f(2, 100f), f(3, 300f)); at(64, f(1, 220f), f(3, 300f))
+        expect(up(LEFT))
+        at(80, f(1, 220f), f(3, 320f))
+        expect(Move(20f, 0f))
+        at(96, f(1, 220f), f(3, 320f), f(4, 100f))
+        expect(down(LEFT))
+    }
+
+    @Test fun releasingTheHoldWithNoFingerSteeringGoesQuiet() {
+        holding(100f, LEFT)
+        at(48, f(2, 100f)); at(64); tick(500)
+        expect(up(LEFT))
+    }
+
+    @Test fun tapDragHeldByAClickFingerSurvivesLiftingTheFirstFinger() {
+        at(0, f(1, 200f)); at(50); at(120, f(1, 200f)); at(140, f(1, 230f)); at(160, f(1, 230f), f(2, 100f))
+        out.clear()
+        at(180, f(2, 100f)); at(200, f(2, 100f), f(3, 300f)); at(216, f(2, 100f), f(3, 310f))
+        expect(Move(10f, 0f))
+        at(232, f(3, 310f))
+        expect(up(LEFT))
     }
 
     @Test fun clickFingerDuringTapDragDoesNotEndTheDrag() {

@@ -17,7 +17,7 @@ class GestureRecognizer(var config: GestureConfig) {
         IDLE,
         /** One finger that has neither moved nor rested long enough to steer the pointer. */
         PENDING,
-        /** One finger steers; further fingers act as mouse buttons. */
+        /** One finger steers; a second holds a mouse button, and while it does, others may take over steering. */
         POINTER,
         TWO_UNDECIDED, SCROLL, ZOOM, THREE,
         /** Nothing more can happen until every finger is up. */
@@ -34,6 +34,8 @@ class GestureRecognizer(var config: GestureConfig) {
     private var pointer: Finger? = null
     private var clickId: Int? = null
     private var clickButton: MouseButton? = null
+    private var down = emptySet<Int>()
+    private var landed = emptySet<Int>()
 
     private var baseX = 0f
     private var baseY = 0f
@@ -63,6 +65,8 @@ class GestureRecognizer(var config: GestureConfig) {
             if (mode != Mode.IDLE) finish(timeMs)
         } else {
             if (mode == Mode.IDLE) begin(timeMs, fingers)
+            landed = fingers.mapTo(mutableSetOf()) { it.id } - down
+            down = fingers.mapTo(mutableSetOf()) { it.id }
             track(fingers)
             step(timeMs, fingers)
         }
@@ -121,30 +125,40 @@ class GestureRecognizer(var config: GestureConfig) {
     }
 
     private fun steer(fingers: List<Finger>) {
-        val previous = pointer!!
-        val current = fingers.find { it.id == previous.id }
-        if (current == null) {
-            releaseClickFinger()
+        val previous = pointer
+        var current = previous?.let { p -> fingers.find { it.id == p.id } }
+        if (previous != null && current != null) {
+            val dx = (current.x - previous.x) * config.sensitivity
+            val dy = (current.y - previous.y) * config.sensitivity
+            if (dx != 0f || dy != 0f) out += Action.Move(dx, dy)
+        }
+        if (clickId != null && fingers.none { it.id == clickId }) releaseClickFinger()
+
+        val newcomer = fingers.find { it.id in landed && it.id != current?.id && it.id != clickId }
+        if (clickId != null) {
+            // While a button is held, a finger put down afresh takes over steering, so a long drag
+            // can go on past the edge of the pad. With none new, one still resting takes it back.
+            current = newcomer ?: current ?: fingers.find { it.id != clickId }
+            // The held finger now owns the button, whoever pressed it first.
+            if (previous != null && current?.id != previous.id && tapDrag && clickButton == null) {
+                tapDrag = false
+                clickButton = MouseButton.LEFT
+            }
+        } else if (current != null && newcomer != null) {
+            clickId = newcomer.id
+            usedClickFinger = true
+            val button = if (newcomer.x < current.x) MouseButton.LEFT else MouseButton.RIGHT
+            // A button already held by tap-and-drag stays owned by the drag.
+            if (press(button)) clickButton = button
+        }
+        pointer = current
+
+        if (current == null && clickId == null) {
             if (tapDrag) {
                 tapDrag = false
                 release(MouseButton.LEFT)
             }
             mode = Mode.DONE
-            return
-        }
-        pointer = current
-        val dx = (current.x - previous.x) * config.sensitivity
-        val dy = (current.y - previous.y) * config.sensitivity
-        if (dx != 0f || dy != 0f) out += Action.Move(dx, dy)
-
-        if (clickId != null && fingers.none { it.id == clickId }) releaseClickFinger()
-        if (clickId == null) {
-            val clicker = fingers.find { it.id != current.id } ?: return
-            clickId = clicker.id
-            usedClickFinger = true
-            val button = if (clicker.x < current.x) MouseButton.LEFT else MouseButton.RIGHT
-            // A button already held by tap-and-drag stays owned by the drag.
-            if (press(button)) clickButton = button
         }
     }
 
@@ -267,6 +281,7 @@ class GestureRecognizer(var config: GestureConfig) {
         pointer = null
         clickId = null
         clickButton = null
+        down = emptySet()
         origins.clear()
     }
 
