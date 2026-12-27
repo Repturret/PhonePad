@@ -90,11 +90,20 @@ internal sealed class Session(Stream stream, SessionContext context)
         }
 
         // Disposing a timer waits for a running callback, so neither can touch a successor's buttons.
-        // The phone sends nothing while a tapped button waits to come up, so that has its own timer.
-        await using var tap = new Timer(_ =>
+        // The phone sends nothing while fingers rest, so what falls due meanwhile has its own timer.
+        Timer? due = null;
+        void Schedule(long now)
+        {
+            if (recognizer.NextDueAt is { } at) due!.Change(Math.Max(0, at - now), Timeout.Infinite);
+        }
+        await using var timer = due = new Timer(_ =>
         {
             lock (gate)
-                if (recognizer.PendingReleaseAt is { } due) Run(recognizer.OnTick(due));
+            {
+                if (recognizer.NextDueAt is not { } at) return;
+                Run(recognizer.OnTick(at));
+                Schedule(at);
+            }
         });
         // A short outage must not leave a button stuck, nor cost the whole connection.
         await using var silence = new Timer(_ =>
@@ -120,8 +129,7 @@ internal sealed class Session(Stream stream, SessionContext context)
                     lock (gate)
                     {
                         Run(recognizer.OnFrame(touch.Time, touch.Fingers));
-                        if (recognizer.PendingReleaseAt is { } due)
-                            tap.Change(Math.Max(0, due - touch.Time), Timeout.Infinite);
+                        Schedule(touch.Time);
                     }
                     break;
                 case TouchCancel:

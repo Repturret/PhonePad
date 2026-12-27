@@ -51,6 +51,8 @@ public sealed class Client : IDisposable
         await Frame(at, new Finger(1, 200, 100));
         await Frame(at + 16, new Finger(1, 230, 100));
         await Frame(at + 32, new Finger(1, 230, 100), new Finger(2, 100, 100));
+        // The press waits briefly in case a third finger turns this into the wheel.
+        await Frame(at + 120, new Finger(1, 230, 100), new Finger(2, 100, 100));
     }
 
     public async Task Drag3Right()

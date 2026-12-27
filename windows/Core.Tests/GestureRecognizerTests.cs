@@ -95,6 +95,7 @@ public class GestureRecognizerTests
     private void Holding(double clickX, MouseButton button)
     {
         At(0, F(1, 200)); At(16, F(1, 220)); At(32, F(1, 220), F(2, clickX));
+        Tick(110);
         Expect(Down(button));
     }
 
@@ -134,7 +135,7 @@ public class GestureRecognizerTests
         Expect(Up(Left));
         At(80, F(1, 220), F(3, 320));
         Expect(new Move(20, 0));
-        At(96, F(1, 220), F(3, 320), F(4, 100));
+        At(96, F(3, 320)); At(112, F(3, 320), F(4, 100)); Tick(200);
         Expect(Down(Left));
     }
 
@@ -198,19 +199,75 @@ public class GestureRecognizerTests
         Expect();
     }
 
-    [Fact] public void ThreeFingerSwipeFiresOnce()
+    [Fact] public void FourFingerSwipeFiresOnce()
     {
-        At(0, F(1, 100, 400), F(2, 160, 400), F(3, 220, 400));
-        for (var i = 1; i <= 10; i++) At(i * 16, F(1, 100, 400 - i * 20), F(2, 160, 400 - i * 20), F(3, 220, 400 - i * 20));
+        At(0, F(1, 100, 400), F(2, 160, 400), F(3, 220, 400), F(4, 280, 400));
+        for (var i = 1; i <= 10; i++)
+            At(i * 16, F(1, 100, 400 - i * 20), F(2, 160, 400 - i * 20), F(3, 220, 400 - i * 20), F(4, 280, 400 - i * 20));
         At(200);
         Expect(new Swipe("up"));
     }
 
-    [Fact] public void ThreeFingersArrivingOneByOneSwipeSideways()
+    [Fact] public void FourFingersArrivingOneByOneSwipeSideways()
     {
         At(0, F(1, 100)); At(10, F(1, 100), F(2, 160)); At(20, F(1, 100), F(2, 160), F(3, 220));
-        At(36, F(1, 20), F(2, 80), F(3, 140)); At(50);
+        At(30, F(1, 100), F(2, 160), F(3, 220), F(4, 280));
+        At(46, F(1, 20), F(2, 80), F(3, 140), F(4, 200)); At(60);
         Expect(new Swipe("left"));
+    }
+
+    private void Three(long time, double y) => At(time, F(1, 220, y), F(2, 100, y), F(3, 300, y));
+
+    [Fact] public void ThreeFingersScroll()
+    {
+        Three(0, 100); Three(16, 120); Three(32, 150); Three(48, 250); At(64);
+        Expect(new Scroll(0, 30), new Scroll(0, 100));
+    }
+
+    [Fact] public void AddingTwoFingersWhileDraggingTurnsIntoTheWheelWithoutClicking()
+    {
+        At(0, F(1, 200)); At(16, F(1, 220));
+        At(32, F(1, 220), F(2, 100)); At(62, F(1, 220), F(2, 100), F(3, 300));
+        Three(78, 120); Three(94, 150); Tick(500);
+        Expect(new Scroll(0, 30));
+    }
+
+    [Fact] public void ReturningToOneFingerMovesTheCursorAgain()
+    {
+        At(0, F(1, 200)); At(16, F(1, 220)); Three(32, 100); Three(48, 130); Three(64, 160);
+        _out.Clear();
+        At(80, F(1, 220, 160), F(2, 100, 160)); At(96, F(1, 220, 160)); At(112, F(1, 222, 161));
+        Expect();
+        At(128, F(1, 250, 160)); At(144, F(1, 260, 160));
+        Expect(new Move(10, 0));
+        At(160, F(1, 260, 160), F(2, 100)); Tick(240);
+        Expect(Down(Left));
+    }
+
+    [Fact] public void TheWheelReleasesATapDrag()
+    {
+        At(0, F(1, 200)); At(50); At(120, F(1, 200)); At(140, F(1, 230));
+        _out.Clear();
+        At(160, F(1, 230), F(2, 100), F(3, 300));
+        Expect(Up(Left));
+    }
+
+    [Fact] public void ClickFingerPressesAfterAShortWaitForAThirdFinger()
+    {
+        At(0, F(1, 200)); At(16, F(1, 220)); At(32, F(1, 220), F(2, 100)); At(48, F(1, 240), F(2, 100));
+        Expect();
+        Assert.Equal(102, _recognizer.NextDueAt);
+        Tick(101); Expect();
+        Tick(102); Expect(Down(Left), new Move(20, 0));
+        Assert.Null(_recognizer.NextDueAt);
+    }
+
+    [Fact] public void CancelBeforeThePressDoesNotClick()
+    {
+        At(0, F(1, 200)); At(16, F(1, 220)); At(32, F(1, 220), F(2, 100));
+        _out.AddRange(_recognizer.Cancel());
+        Tick(500);
+        Expect();
     }
 
     [Fact] public void CancelDuringDragReleasesButton()
@@ -233,6 +290,7 @@ public class GestureRecognizerTests
     [Fact] public void CancelWhileClickFingerHeldReleasesIt()
     {
         At(0, F(1, 200)); At(16, F(1, 220)); At(32, F(1, 220), F(2, 300));
+        Tick(110);
         _out.Clear();
         _out.AddRange(_recognizer.Cancel());
         Expect(Up(Right));

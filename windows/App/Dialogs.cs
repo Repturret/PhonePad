@@ -75,7 +75,7 @@ internal static class Dialogs
         static Control Field(string label, params Control[] controls)
         {
             var text = Ui.Text(label);
-            text.MinimumSize = new Size(TextRenderer.MeasureText("세 손가락 오른쪽", text.Font).Width + 12, 0);
+            text.MinimumSize = new Size(TextRenderer.MeasureText("네 손가락 오른쪽", text.Font).Width + 12, 0);
             text.Margin = new Padding(3, 7, 3, 3);
             return Ui.Row([text, .. controls]);
         }
@@ -88,10 +88,10 @@ internal static class Dialogs
             tapToClick,
             natural,
             Field("스크롤 속도", speed),
-            Field("세 손가락 위", up),
-            Field("세 손가락 아래", down),
-            Field("세 손가락 왼쪽", left),
-            Field("세 손가락 오른쪽", right),
+            Field("네 손가락 위", up),
+            Field("네 손가락 아래", down),
+            Field("네 손가락 왼쪽", left),
+            Field("네 손가락 오른쪽", right),
             autoStart,
             Ui.Button("저장", () =>
             {

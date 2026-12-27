@@ -8,6 +8,8 @@ namespace PhonePad;
 public sealed class GestureRecognizer(Func<bool> tapToClick)
 {
     private const long TapMaxMs = 200, TapHoldMs = 180;
+    /// <summary>How long a click waits to see whether a third finger is coming.</summary>
+    private const long ClickWaitMs = 70;
     private const double SlopDp = 10, SwipeMinDp = 60;
 
     private enum Mode
@@ -17,7 +19,10 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
         Pending,
         /// <summary>One finger steers; a second holds a button, and while it does, others may take over.</summary>
         Pointer,
-        TwoUndecided, Scrolling, Zooming, Three,
+        TwoUndecided, Scrolling, Zooming,
+        /// <summary>Three fingers turn the wheel; one of them alone can go back to steering.</summary>
+        Wheel,
+        Four,
         /// <summary>Nothing more can happen until every finger is up.</summary>
         Done,
     }
@@ -30,6 +35,12 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
     private Finger? _pointer;
     private int? _clickId;
     private MouseButton? _clickButton;
+    // A click finger that has landed but not pressed yet, with the movement made meanwhile.
+    private long? _clickDueAt;
+    private MouseButton _waitingButton;
+    private readonly List<InputAction> _waitingMoves = new();
+    private bool _wheelTurning;
+    private HashSet<int> _wheelIds = new();
     private HashSet<int> _down = new(), _landed = new();
     private double _baseX, _baseY, _baseSpread;
     private readonly HashSet<MouseButton> _held = new();
@@ -38,9 +49,13 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
     /// <summary>When a tapped button is due to come up, or null.</summary>
     public long? PendingReleaseAt { get; private set; }
 
+    /// <summary>When <see cref="OnTick"/> next has something to do, or null.</summary>
+    public long? NextDueAt =>
+        PendingReleaseAt is { } release && _clickDueAt is { } click ? Math.Min(release, click) : PendingReleaseAt ?? _clickDueAt;
+
     public IReadOnlyList<InputAction> OnTick(long time)
     {
-        ExpireTap(time);
+        Expire(time);
         return Drain();
     }
 
@@ -55,7 +70,7 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
 
     public IReadOnlyList<InputAction> OnFrame(long time, IReadOnlyList<Finger> fingers)
     {
-        ExpireTap(time);
+        Expire(time);
         if (fingers.Count == 0)
         {
             if (_mode != Mode.Idle) Finish(time);
@@ -100,9 +115,10 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
         switch (_mode)
         {
             case Mode.Pending: Pend(time, fingers); break;
-            case Mode.Pointer: Steer(fingers); break;
+            case Mode.Pointer: Steer(time, fingers); break;
             case Mode.TwoUndecided or Mode.Scrolling or Mode.Zooming: Two(fingers); break;
-            case Mode.Three: ThreeFingers(fingers); break;
+            case Mode.Wheel: TurnWheel(fingers); break;
+            case Mode.Four: FourFingers(fingers); break;
         }
     }
 
@@ -114,7 +130,7 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
             // The distance travelled so far is dropped, so taps do not nudge the cursor.
             _mode = Mode.Pointer;
             _pointer = current;
-            if (fingers.Count > 1) Steer(fingers);
+            if (fingers.Count > 1) Steer(time, fingers);
         }
         else if (fingers.Count > 1)
         {
@@ -124,16 +140,28 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
         else if (current == null) _mode = Mode.Done;
     }
 
-    private void Steer(IReadOnlyList<Finger> fingers)
+    private void Steer(long time, IReadOnlyList<Finger> fingers)
     {
+        // Three fingers with no button pressed yet: this is the wheel (or a four-finger swipe).
+        if (fingers.Count >= 3 && (_clickId == null || _clickDueAt != null))
+        {
+            LeavePointer();
+            EnterMulti(fingers);
+            return;
+        }
         var previous = _pointer;
         var current = previous == null ? null : fingers.FirstOrDefault(f => f.Id == previous.Id);
         if (previous != null && current != null)
         {
             var (dx, dy) = (current.X - previous.X, current.Y - previous.Y);
-            if (dx != 0 || dy != 0) _out.Add(new Move(dx, dy));
+            if (dx != 0 || dy != 0) (_clickDueAt != null ? _waitingMoves : _out).Add(new Move(dx, dy));
         }
-        if (_clickId != null && fingers.All(f => f.Id != _clickId)) ReleaseClickFinger();
+        if (current == null) PressWaitingClick();
+        if (_clickId != null && fingers.All(f => f.Id != _clickId))
+        {
+            PressWaitingClick();
+            ReleaseClickFinger();
+        }
 
         var newcomer = fingers.FirstOrDefault(f => _landed.Contains(f.Id) && f.Id != current?.Id && f.Id != _clickId);
         if (_clickId != null)
@@ -152,9 +180,8 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
         {
             _clickId = newcomer.Id;
             _usedClickFinger = true;
-            var button = newcomer.X < current.X ? MouseButton.Left : MouseButton.Right;
-            // A button already held by tap-and-drag stays owned by the drag.
-            if (Press(button)) _clickButton = button;
+            _waitingButton = newcomer.X < current.X ? MouseButton.Left : MouseButton.Right;
+            _clickDueAt = time + ClickWaitMs;
         }
         _pointer = current;
 
@@ -163,6 +190,25 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
             EndTapDrag();
             _mode = Mode.Done;
         }
+    }
+
+    private void PressWaitingClick()
+    {
+        if (_clickDueAt == null) return;
+        _clickDueAt = null;
+        // A button already held by tap-and-drag stays owned by the drag.
+        if (Press(_waitingButton)) _clickButton = _waitingButton;
+        _out.AddRange(_waitingMoves);
+        _waitingMoves.Clear();
+    }
+
+    private void LeavePointer()
+    {
+        EndTapDrag();
+        _pointer = null;
+        _clickId = null;
+        _clickDueAt = null;
+        _waitingMoves.Clear();
     }
 
     private void EndTapDrag()
@@ -181,7 +227,9 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
 
     private void EnterMulti(IReadOnlyList<Finger> fingers)
     {
-        _mode = fingers.Count switch { 2 => Mode.TwoUndecided, 3 => Mode.Three, _ => Mode.Done };
+        _mode = fingers.Count switch { 2 => Mode.TwoUndecided, 3 => Mode.Wheel, 4 => Mode.Four, _ => Mode.Done };
+        _wheelTurning = false;
+        _wheelIds = fingers.Select(f => f.Id).ToHashSet();
         Rebase(fingers);
     }
 
@@ -224,9 +272,47 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
         Rebase(fingers);
     }
 
-    private void ThreeFingers(IReadOnlyList<Finger> fingers)
+    private void TurnWheel(IReadOnlyList<Finger> fingers)
     {
-        if (fingers.Count != 3)
+        if (fingers.Count >= 4)
+        {
+            EnterMulti(fingers);
+            return;
+        }
+        if (fingers.Count == 1)
+        {
+            // Steering resumes once the finger left alone really moves, not on the jitter of lifting.
+            var finger = fingers[0];
+            if (_pointer?.Id != finger.Id) _pointer = finger;
+            else if (double.Hypot(finger.X - _pointer.X, finger.Y - _pointer.Y) > SlopDp)
+            {
+                _pointer = finger;
+                _mode = Mode.Pointer;
+            }
+            return;
+        }
+        _pointer = null;
+        var ids = fingers.Select(f => f.Id).ToHashSet();
+        if (fingers.Count < 3 || !ids.SetEquals(_wheelIds))
+        {
+            _wheelIds = ids;
+            Rebase(fingers);
+            return;
+        }
+        var dx = fingers.Average(f => f.X) - _baseX;
+        var dy = fingers.Average(f => f.Y) - _baseY;
+        if (!_wheelTurning)
+        {
+            if (double.Hypot(dx, dy) < SlopDp) return;
+            _wheelTurning = true;
+        }
+        else if (dx != 0 || dy != 0) _out.Add(new Scroll(dx, dy));
+        Rebase(fingers);
+    }
+
+    private void FourFingers(IReadOnlyList<Finger> fingers)
+    {
+        if (fingers.Count != 4)
         {
             _mode = Mode.Done;
             return;
@@ -241,6 +327,7 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
     private void Finish(long time)
     {
         if (_mode == Mode.Zooming) _out.Add(new ZoomEnd());
+        PressWaitingClick();
         ReleaseClickFinger();
         var tap = !_moved && !_usedClickFinger && time - _startTime <= TapMaxMs;
         if (_tapDrag)
@@ -269,11 +356,14 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
         ResetTouch();
     }
 
-    private void ExpireTap(long time)
+    private void Expire(long time)
     {
-        if (PendingReleaseAt is not { } deadline || time < deadline) return;
-        PendingReleaseAt = null;
-        Release(MouseButton.Left);
+        if (PendingReleaseAt is { } release && time >= release)
+        {
+            PendingReleaseAt = null;
+            Release(MouseButton.Left);
+        }
+        if (_clickDueAt is { } click && time >= click) PressWaitingClick();
     }
 
     private bool Press(MouseButton button)
@@ -296,6 +386,8 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
         _pointer = null;
         _clickId = null;
         _clickButton = null;
+        _clickDueAt = null;
+        _waitingMoves.Clear();
         _down = new HashSet<int>();
         _origins.Clear();
     }
