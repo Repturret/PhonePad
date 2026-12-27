@@ -32,7 +32,6 @@ B를 선택했고, 가상 드라이버는 제외한다.
 ## 구성
 
 - `android/`: Kotlin, Jetpack Compose, minSdk 26
-  - `gesture`: 터치 좌표 → 의미 있는 동작. 안드로이드 API에 의존하지 않는 순수 Kotlin
   - `net`: 탐색, 페어링, 연결, 재연결
   - `ui`: 터치 정보 전달 화면, 연결/페어링 화면, 설정
 - `windows/`: C#, .NET 10, WinForms 트레이 앱
