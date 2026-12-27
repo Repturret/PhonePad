@@ -1,0 +1,35 @@
+using System.Text.Json;
+
+namespace PhonePad;
+
+/// <param name="FirewallRuleFor">Executable path the firewall rule was last added for.</param>
+public sealed record AppSettings(TranslatorSettings Translator, string? FirewallRuleFor)
+{
+    public static AppSettings Default { get; } = new(TranslatorSettings.Default, null);
+}
+
+public static class SettingsStore
+{
+    public static AppSettings Load(string path)
+    {
+        try
+        {
+            if (File.Exists(path) &&
+                JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path)) is { Translator: not null } loaded)
+                return Clamp(loaded);
+        }
+        catch (JsonException) { }
+        return AppSettings.Default;
+    }
+
+    public static void Save(string path, AppSettings settings)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        File.WriteAllText(path, JsonSerializer.Serialize(Clamp(settings)));
+    }
+
+    private static AppSettings Clamp(AppSettings s) => s with
+    {
+        Translator = s.Translator with { ScrollSpeed = Math.Clamp(s.Translator.ScrollSpeed, 0.25, 3) },
+    };
+}
