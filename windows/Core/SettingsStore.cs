@@ -4,7 +4,7 @@ namespace PhonePad;
 
 /// <param name="FirewallRuleFor">Executable path the firewall rule was last added for.</param>
 public sealed record AppSettings(
-    TranslatorSettings Translator, string? FirewallRuleFor, string Orientation = "auto", bool TapToClick = true)
+    TranslatorSettings Translator, string? FirewallRuleFor, string Orientation = "auto", bool TapToClick = true, bool ScrollInertia = false)
 {
     public static AppSettings Default { get; } = new(TranslatorSettings.Default, null);
 }

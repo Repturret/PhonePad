@@ -27,6 +27,7 @@ internal sealed record SessionContext(
     byte[] CertFp, DeviceStore Store, IPairingUi Ui, InputTranslator Translator,
     string PcName, SessionTimeouts Timeouts, SemaphoreSlim PairingSlot, Func<Config>? Config, Action<string> Log, Func<bool> TapToClick,
     Func<System.Net.IPAddress, Task<bool>> Reachable,
+    Func<bool> ScrollInertia,
     Func<Session, Task> Promote, Action<Session> Ended);
 
 /// <summary>One connection, from first message to disconnect.</summary>
@@ -93,7 +94,7 @@ internal sealed class Session(Stream stream, System.Net.IPAddress address, Sessi
 
     private async Task ServeAsync(CancellationToken ct)
     {
-        var recognizer = new GestureRecognizer(context.TapToClick);
+        var recognizer = new GestureRecognizer(context.TapToClick, context.ScrollInertia);
         var gate = new object();
         void Run(IEnumerable<InputAction> actions)
         {

@@ -99,3 +99,17 @@ public sealed class TapSettingTests : IDisposable
         Assert.False(SettingsStore.Load(_path).TapToClick);
     }
 }
+
+public sealed class InertiaSettingTests : IDisposable
+{
+    private readonly string _path = Path.Combine(Path.GetTempPath(), $"pp-inertia-{Guid.NewGuid():N}.json");
+    public void Dispose() => File.Delete(_path);
+
+    [Fact]
+    public void ScrollInertiaDefaultsOffAndIsKept()
+    {
+        Assert.False(AppSettings.Default.ScrollInertia);
+        SettingsStore.Save(_path, AppSettings.Default with { ScrollInertia = true });
+        Assert.True(SettingsStore.Load(_path).ScrollInertia);
+    }
+}

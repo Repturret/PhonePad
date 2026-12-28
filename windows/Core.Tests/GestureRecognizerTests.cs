@@ -296,3 +296,79 @@ public class GestureRecognizerTests
         Expect(Up(Right));
     }
 }
+
+public class ScrollInertiaTests
+{
+    private bool _inertia = true;
+    private readonly GestureRecognizer _recognizer;
+    private readonly List<InputAction> _out = new();
+
+    public ScrollInertiaTests() => _recognizer = new GestureRecognizer(() => true, () => _inertia);
+
+    private void At(long time, params Finger[] fingers) => _out.AddRange(_recognizer.OnFrame(time, fingers));
+    private void Two(long time, double y) => At(time, new Finger(1, 100, y), new Finger(2, 160, y));
+    private void Three(long time, double y) => At(time, new Finger(1, 100, y), new Finger(2, 160, y), new Finger(3, 220, y));
+
+    /// <summary>Scrolls down by 10 dp every 16 ms; the fingers lift at 80 ms.</summary>
+    private void Flick()
+    {
+        Two(0, 100); Two(16, 120); Two(32, 130); Two(48, 140); Two(64, 150); At(80);
+        _out.Clear();
+    }
+
+    private List<InputAction> Coast()
+    {
+        var steps = new List<InputAction>();
+        for (var i = 0; i < 500 && _recognizer.NextDueAt is { } at; i++) steps.AddRange(_recognizer.OnTick(at));
+        return steps;
+    }
+
+    [Fact] public void LiftingDuringAScrollCoastsAndSlowsToAStop()
+    {
+        Flick();
+        var steps = Coast().Cast<Scroll>().ToList();
+        Assert.Null(_recognizer.NextDueAt);
+        Assert.InRange(steps.Count, 20, 200);
+        Assert.InRange(steps[0].Dy, 8, 11);
+        Assert.All(steps, s => Assert.Equal(0, s.Dx));
+        Assert.Equal(steps.Select(s => s.Dy).OrderDescending(), steps.Select(s => s.Dy));
+        Assert.InRange(steps.Sum(s => s.Dy), 120, 260);
+    }
+
+    [Fact] public void TurnedOffNothingCoasts()
+    {
+        _inertia = false;
+        Flick();
+        Assert.Null(_recognizer.NextDueAt);
+    }
+
+    [Fact] public void FingersThatStoppedBeforeLiftingDoNotCoast()
+    {
+        Two(0, 100); Two(16, 120); Two(32, 150); At(300);
+        Assert.Null(_recognizer.NextDueAt);
+    }
+
+    [Fact] public void TheWheelCoastsToo()
+    {
+        Three(0, 100); Three(16, 120); Three(32, 130); Three(48, 140); At(64);
+        _out.Clear();
+        Assert.NotEmpty(Coast());
+    }
+
+    [Fact] public void ATouchStopsTheCoastAndDoesNotClick()
+    {
+        Flick();
+        At(500, new Finger(5, 50, 50)); At(550);
+        Assert.Null(_recognizer.NextDueAt);
+        Assert.Empty(_out.OfType<Btn>());
+        At(900, new Finger(6, 50, 50)); At(950);
+        Assert.Contains(new Btn("left", true), _out);
+    }
+
+    [Fact] public void CancelStopsTheCoast()
+    {
+        Flick();
+        _recognizer.Cancel();
+        Assert.Null(_recognizer.NextDueAt);
+    }
+}

@@ -5,12 +5,15 @@ namespace PhonePad;
 /// down (none when the last one lifts) and <see cref="OnTick"/> once <see cref="PendingReleaseAt"/> is
 /// reached. Times are the phone's clock, so network delay cannot turn a tap into a drag. Not thread-safe.
 /// </summary>
-public sealed class GestureRecognizer(Func<bool> tapToClick)
+public sealed class GestureRecognizer(Func<bool> tapToClick, Func<bool>? scrollInertia = null)
 {
     private const long TapMaxMs = 200, TapHoldMs = 180;
     /// <summary>How long a click waits to see whether a third finger is coming.</summary>
     private const long ClickWaitMs = 70;
     private const double SlopDp = 10, SwipeMinDp = 60;
+    // Inertia: how recent and fast a scroll must be at lift to coast, and how the coast dies away.
+    private const long CoastStepMs = 16, CoastStaleMs = 80, CoastWindowMs = 100;
+    private const double CoastStartDpPerMs = 0.1, CoastStopDpPerMs = 0.02, CoastDecayMs = 325;
 
     private enum Mode
     {
@@ -42,6 +45,11 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
     private bool _wheelTurning;
     private HashSet<int> _wheelIds = new();
     private HashSet<int> _down = new(), _landed = new();
+    private readonly List<(long Time, long Elapsed, double Dx, double Dy)> _scrolls = new();
+    private long _now, _previousFrame;
+    private long? _coastAt;
+    private double _coastX, _coastY;
+    private bool _stoppedCoast;
     private double _baseX, _baseY, _baseSpread;
     private readonly HashSet<MouseButton> _held = new();
     private List<InputAction> _out = new();
@@ -51,7 +59,7 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
 
     /// <summary>When <see cref="OnTick"/> next has something to do, or null.</summary>
     public long? NextDueAt =>
-        PendingReleaseAt is { } release && _clickDueAt is { } click ? Math.Min(release, click) : PendingReleaseAt ?? _clickDueAt;
+        new[] { PendingReleaseAt, _clickDueAt, _coastAt }.Min();
 
     public IReadOnlyList<InputAction> OnTick(long time)
     {
@@ -63,6 +71,7 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
     {
         if (_mode == Mode.Zooming) _out.Add(new ZoomEnd());
         foreach (var button in _held.ToList()) Release(button);
+        _coastAt = null;
         ResetTouch();
         PendingReleaseAt = null;
         return Drain();
@@ -71,6 +80,13 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
     public IReadOnlyList<InputAction> OnFrame(long time, IReadOnlyList<Finger> fingers)
     {
         Expire(time);
+        _now = time;
+        // A finger on a coasting pad stops it, and that touch is not a tap.
+        if (fingers.Count > 0 && _coastAt != null)
+        {
+            _coastAt = null;
+            _stoppedCoast = true;
+        }
         if (fingers.Count == 0)
         {
             if (_mode != Mode.Idle) Finish(time);
@@ -83,6 +99,7 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
             _down = ids;
             Track(fingers);
             Step(time, fingers);
+            _previousFrame = time;
         }
         return Drain();
     }
@@ -229,6 +246,7 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
     {
         _mode = fingers.Count switch { 2 => Mode.TwoUndecided, 3 => Mode.Wheel, 4 => Mode.Four, _ => Mode.Done };
         _wheelTurning = false;
+        _scrolls.Clear();
         _wheelIds = fingers.Select(f => f.Id).ToHashSet();
         Rebase(fingers);
     }
@@ -263,7 +281,7 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
                 _mode = Math.Abs(apart) > travel ? Mode.Zooming : Mode.Scrolling;
                 break;
             case Mode.Scrolling:
-                if (dx != 0 || dy != 0) _out.Add(new Scroll(dx, dy));
+                if (dx != 0 || dy != 0) TurnBy(dx, dy);
                 break;
             case Mode.Zooming:
                 if (apart != 0) _out.Add(new Zoom(apart));
@@ -287,6 +305,7 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
             else if (double.Hypot(finger.X - _pointer.X, finger.Y - _pointer.Y) > SlopDp)
             {
                 _pointer = finger;
+                _scrolls.Clear();
                 _mode = Mode.Pointer;
             }
             return;
@@ -306,8 +325,34 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
             if (double.Hypot(dx, dy) < SlopDp) return;
             _wheelTurning = true;
         }
-        else if (dx != 0 || dy != 0) _out.Add(new Scroll(dx, dy));
+        else if (dx != 0 || dy != 0) TurnBy(dx, dy);
         Rebase(fingers);
+    }
+
+    private void TurnBy(double dx, double dy)
+    {
+        _out.Add(new Scroll(dx, dy));
+        _scrolls.Add((_now, _now - _previousFrame, dx, dy));
+        _scrolls.RemoveAll(s => s.Time <= _now - CoastWindowMs);
+    }
+
+    private void StartCoast(long time)
+    {
+        if (_scrolls.Count == 0 || time - _scrolls[^1].Time > CoastStaleMs || scrollInertia?.Invoke() != true) return;
+        var elapsed = _scrolls.Sum(s => s.Elapsed);
+        if (elapsed <= 0) return;
+        _coastX = _scrolls.Sum(s => s.Dx) / elapsed;
+        _coastY = _scrolls.Sum(s => s.Dy) / elapsed;
+        if (double.Hypot(_coastX, _coastY) >= CoastStartDpPerMs) _coastAt = time + CoastStepMs;
+    }
+
+    private void Coast(long time)
+    {
+        _out.Add(new Scroll(_coastX * CoastStepMs, _coastY * CoastStepMs));
+        var decay = Math.Exp(-CoastStepMs / CoastDecayMs);
+        _coastX *= decay;
+        _coastY *= decay;
+        _coastAt = double.Hypot(_coastX, _coastY) >= CoastStopDpPerMs ? time + CoastStepMs : null;
     }
 
     private void FourFingers(IReadOnlyList<Finger> fingers)
@@ -329,7 +374,8 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
         if (_mode == Mode.Zooming) _out.Add(new ZoomEnd());
         PressWaitingClick();
         ReleaseClickFinger();
-        var tap = !_moved && !_usedClickFinger && time - _startTime <= TapMaxMs;
+        if (_mode != Mode.Zooming) StartCoast(time);
+        var tap = !_moved && !_usedClickFinger && !_stoppedCoast && time - _startTime <= TapMaxMs;
         if (_tapDrag)
         {
             Release(MouseButton.Left);
@@ -364,6 +410,7 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
             Release(MouseButton.Left);
         }
         if (_clickDueAt is { } click && time >= click) PressWaitingClick();
+        if (_coastAt is { } coast && time >= coast) Coast(time);
     }
 
     private bool Press(MouseButton button)
@@ -382,7 +429,8 @@ public sealed class GestureRecognizer(Func<bool> tapToClick)
     {
         _mode = Mode.Idle;
         _maxFingers = 0;
-        _moved = _usedClickFinger = _tapDrag = false;
+        _moved = _usedClickFinger = _tapDrag = _stoppedCoast = false;
+        _scrolls.Clear();
         _pointer = null;
         _clickId = null;
         _clickButton = null;

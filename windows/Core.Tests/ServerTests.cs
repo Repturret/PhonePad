@@ -496,7 +496,7 @@ public sealed class ShortOutageTests : IAsyncLifetime
 
 public sealed class RemoteGestureTests
 {
-    private static async Task<(Client, FakeSink, Func<Task>)> Start(bool tapToClick)
+    private static async Task<(Client, FakeSink, Func<Task>)> Start(bool tapToClick, bool inertia = false)
     {
         var path = Path.Combine(Path.GetTempPath(), $"pp-{Guid.NewGuid():N}.json");
         var stop = new CancellationTokenSource();
@@ -504,7 +504,8 @@ public sealed class RemoteGestureTests
         var token = store.Issue("d-1", "Pixel");
         var sink = new FakeSink();
         var server = new Server(Certificates.Load(Certificates.CreatePfx()), store, new FakeUi(),
-            new InputTranslator(sink, () => TranslatorSettings.Default), "PC", 0, tapToClick: () => tapToClick);
+            new InputTranslator(sink, () => TranslatorSettings.Default), "PC", 0, tapToClick: () => tapToClick,
+            scrollInertia: () => inertia);
         var run = server.RunAsync(stop.Token);
         var c = await Client.Connect(server.BoundPort);
         await c.Send(new Hello(Ports.Version, "d-1", token));
@@ -532,6 +533,21 @@ public sealed class RemoteGestureTests
         await c.Send(new Ping(1));
         Assert.Equal(new Pong(1), await c.Read());
         Assert.Empty(sink.Calls);
+        await stop();
+    }
+
+    [Fact]
+    public async Task WithInertiaOnTheWheelKeepsTurningAfterTheFingersLift()
+    {
+        var (c, sink, stop) = await Start(tapToClick: true, inertia: true);
+        foreach (var (time, y) in new[] { (0, 100), (16, 140), (32, 180), (48, 220), (64, 260) })
+            await c.Send(new Touch(time, [new Finger(0, 50, y), new Finger(1, 150, y)], 400, 800));
+        await c.Send(new Touch(80, [], 400, 800));
+        await c.Send(new Ping(1));
+        Assert.Equal(new Pong(1), await c.Read());
+        var atLift = sink.Calls.Length;
+        for (var i = 0; i < 100 && sink.Calls.Length < atLift + 3; i++) await Task.Delay(20);
+        Assert.True(sink.Calls.Length >= atLift + 3, string.Join(", ", sink.Calls));
         await stop();
     }
 
