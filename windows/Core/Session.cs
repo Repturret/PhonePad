@@ -27,7 +27,7 @@ internal sealed record SessionContext(
     byte[] CertFp, DeviceStore Store, IPairingUi Ui, InputTranslator Translator,
     string PcName, SessionTimeouts Timeouts, SemaphoreSlim PairingSlot, Func<Config>? Config, Action<string> Log, Func<bool> TapToClick,
     Func<System.Net.IPAddress, Task<bool>> Reachable,
-    Func<bool> ScrollInertia,
+    Func<double> ScrollInertia,
     Func<Session, Task> Promote, Action<Session> Ended);
 
 /// <summary>One connection, from first message to disconnect.</summary>

@@ -35,7 +35,7 @@ internal sealed class TrayContext : ApplicationContext
         _translator = new InputTranslator(new SendInputSink(), () => _settings.Translator);
         _server = new Server(cert, _store, _pairing, _translator, Environment.MachineName,
             config: () => new Config(_settings.Orientation), log: _log.Write, tapToClick: () => _settings.TapToClick,
-            scrollInertia: () => _settings.ScrollInertia);
+            scrollInertia: () => _settings.ScrollInertia ? _settings.ScrollInertiaStrength : 0);
         _server.ConnectedDeviceChanged += name => _ui.BeginInvoke(() => ShowStatus(name));
         _log.Write("PC 프로그램 시작");
         _running =
@@ -119,9 +119,9 @@ internal sealed class TrayContext : ApplicationContext
         System.Diagnostics.Process.Start("notepad.exe", $"\"{_log.Path}\"");
     }
 
-    private void Save(TranslatorSettings translator, string orientation, bool tapToClick, bool inertia, bool autoStart)
+    private void Save(TranslatorSettings translator, string orientation, bool tapToClick, bool inertia, double inertiaStrength, bool autoStart)
     {
-        _settings = _settings with { Translator = translator, Orientation = orientation, TapToClick = tapToClick, ScrollInertia = inertia };
+        _settings = _settings with { Translator = translator, Orientation = orientation, TapToClick = tapToClick, ScrollInertia = inertia, ScrollInertiaStrength = inertiaStrength };
         SettingsStore.Save(SettingsPath, _settings);
         SystemSetup.AutoStart = autoStart;
         _ = _server.PushConfigAsync();

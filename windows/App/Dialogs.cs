@@ -30,7 +30,7 @@ internal static class Dialogs
 
     private static readonly string[] OrientationNames = ["자동 회전", "세로", "가로", "세로 (뒤집기)", "가로 (뒤집기)"];
 
-    public static Form Settings(AppSettings current, Action<TranslatorSettings, string, bool, bool, bool> save)
+    public static Form Settings(AppSettings current, Action<TranslatorSettings, string, bool, bool, double, bool> save)
     {
         var t = current.Translator;
         var natural = new CheckBox { Text = "자연스러운 스크롤 (손가락 방향을 따라감)", Checked = t.NaturalScroll, AutoSize = true };
@@ -70,6 +70,17 @@ internal static class Dialogs
         var (vertical, verticalValue) = Sensitivity(t.VerticalSensitivity ?? t.PointerSensitivity);
         var tapToClick = new CheckBox { Text = "탭으로 클릭", Checked = current.TapToClick, AutoSize = true };
         var inertia = new CheckBox { Text = "스크롤 관성 (손을 떼도 잠시 더 굴러감)", Checked = current.ScrollInertia, AutoSize = true };
+        // In tenths, shown as a percentage: 1 is 10%, 20 is 200%.
+        var strength = new TrackBar
+        {
+            Minimum = 1, Maximum = 20, TickFrequency = 1, Width = 260, Enabled = current.ScrollInertia,
+            Value = Math.Clamp((int)Math.Round(current.ScrollInertiaStrength * 10), 1, 20),
+        };
+        var strengthValue = Ui.Text("");
+        void ShowStrength() => strengthValue.Text = $"{strength.Value * 10}%";
+        strength.ValueChanged += (_, _) => ShowStrength();
+        inertia.CheckedChanged += (_, _) => strength.Enabled = inertia.Checked;
+        ShowStrength();
         var autoStart = new CheckBox { Text = "Windows 시작 시 자동 실행", Checked = SystemSetup.AutoStart, AutoSize = true };
 
         // Labels share one width so the controls line up.
@@ -89,6 +100,7 @@ internal static class Dialogs
             tapToClick,
             natural,
             inertia,
+            Field("관성 세기", strength, strengthValue),
             Field("스크롤 속도", speed),
             Field("네 손가락 위", up),
             Field("네 손가락 아래", down),
@@ -101,7 +113,7 @@ internal static class Dialogs
                     (SwipeAction)up.SelectedIndex, (SwipeAction)down.SelectedIndex,
                     (SwipeAction)left.SelectedIndex, (SwipeAction)right.SelectedIndex,
                     horizontal.Value / 10.0, vertical.Value / 10.0),
-                    Orientations.All[orientation.SelectedIndex], tapToClick.Checked, inertia.Checked, autoStart.Checked);
+                    Orientations.All[orientation.SelectedIndex], tapToClick.Checked, inertia.Checked, strength.Value / 10.0, autoStart.Checked);
                 form.Close();
             }));
         return form;

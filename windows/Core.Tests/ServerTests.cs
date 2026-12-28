@@ -505,7 +505,7 @@ public sealed class RemoteGestureTests
         var sink = new FakeSink();
         var server = new Server(Certificates.Load(Certificates.CreatePfx()), store, new FakeUi(),
             new InputTranslator(sink, () => TranslatorSettings.Default), "PC", 0, tapToClick: () => tapToClick,
-            scrollInertia: () => inertia);
+            scrollInertia: () => inertia ? 1 : 0);
         var run = server.RunAsync(stop.Token);
         var c = await Client.Connect(server.BoundPort);
         await c.Send(new Hello(Ports.Version, "d-1", token));

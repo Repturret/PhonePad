@@ -21,14 +21,14 @@ public sealed class Server
     public Server(X509Certificate2 cert, DeviceStore store, IPairingUi ui, InputTranslator translator,
         string pcName, int port = Ports.Tcp, SessionTimeouts? timeouts = null, Func<Config>? config = null,
         Action<string>? log = null, Func<bool>? tapToClick = null, Func<IPAddress, Task<bool>>? reachable = null,
-        Func<bool>? scrollInertia = null)
+        Func<double>? scrollInertia = null)
     {
         _cert = cert;
         _port = port;
         _context = new SessionContext(Certificates.Fingerprint(cert), store, ui, translator, pcName,
             timeouts ?? SessionTimeouts.Default, new SemaphoreSlim(1), config, log ?? (_ => { }),
             tapToClick ?? (() => true), reachable ?? AnswersPingAsync,
-            scrollInertia ?? (() => false), PromoteAsync, Ended);
+            scrollInertia ?? (() => 0), PromoteAsync, Ended);
     }
 
     public int BoundPort { get; private set; }

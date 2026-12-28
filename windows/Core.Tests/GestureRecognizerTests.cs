@@ -299,7 +299,7 @@ public class GestureRecognizerTests
 
 public class ScrollInertiaTests
 {
-    private bool _inertia = true;
+    private double _inertia = 1;
     private readonly GestureRecognizer _recognizer;
     private readonly List<InputAction> _out = new();
 
@@ -335,9 +335,20 @@ public class ScrollInertiaTests
         Assert.InRange(steps.Sum(s => s.Dy), 120, 260);
     }
 
+    [Fact] public void HalfTheStrengthCoastsAboutHalfAsFar()
+    {
+        double Distance(double strength)
+        {
+            _inertia = strength;
+            Flick();
+            return Coast().Cast<Scroll>().Sum(s => s.Dy);
+        }
+        Assert.InRange(Distance(0.5) / Distance(1), 0.4, 0.6);
+    }
+
     [Fact] public void TurnedOffNothingCoasts()
     {
-        _inertia = false;
+        _inertia = 0;
         Flick();
         Assert.Null(_recognizer.NextDueAt);
     }

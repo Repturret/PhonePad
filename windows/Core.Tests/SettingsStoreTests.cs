@@ -109,7 +109,9 @@ public sealed class InertiaSettingTests : IDisposable
     public void ScrollInertiaDefaultsOffAndIsKept()
     {
         Assert.False(AppSettings.Default.ScrollInertia);
-        SettingsStore.Save(_path, AppSettings.Default with { ScrollInertia = true });
+        Assert.Equal(0.5, AppSettings.Default.ScrollInertiaStrength);
+        SettingsStore.Save(_path, AppSettings.Default with { ScrollInertia = true, ScrollInertiaStrength = 0.3 });
         Assert.True(SettingsStore.Load(_path).ScrollInertia);
+        Assert.Equal(0.3, SettingsStore.Load(_path).ScrollInertiaStrength);
     }
 }

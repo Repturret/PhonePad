@@ -5,7 +5,8 @@ namespace PhonePad;
 /// down (none when the last one lifts) and <see cref="OnTick"/> once <see cref="PendingReleaseAt"/> is
 /// reached. Times are the phone's clock, so network delay cannot turn a tap into a drag. Not thread-safe.
 /// </summary>
-public sealed class GestureRecognizer(Func<bool> tapToClick, Func<bool>? scrollInertia = null)
+/// <param name="inertia">How far a scroll coasts after the fingers lift: 0 is off, 1 about 0.3 s of travel.</param>
+public sealed class GestureRecognizer(Func<bool> tapToClick, Func<double>? inertia = null)
 {
     private const long TapMaxMs = 200, TapHoldMs = 180;
     /// <summary>How long a click waits to see whether a third finger is coming.</summary>
@@ -48,7 +49,7 @@ public sealed class GestureRecognizer(Func<bool> tapToClick, Func<bool>? scrollI
     private readonly List<(long Time, long Elapsed, double Dx, double Dy)> _scrolls = new();
     private long _now, _previousFrame;
     private long? _coastAt;
-    private double _coastX, _coastY;
+    private double _coastX, _coastY, _coastDecayMs;
     private bool _stoppedCoast;
     private double _baseX, _baseY, _baseSpread;
     private readonly HashSet<MouseButton> _held = new();
@@ -338,7 +339,10 @@ public sealed class GestureRecognizer(Func<bool> tapToClick, Func<bool>? scrollI
 
     private void StartCoast(long time)
     {
-        if (_scrolls.Count == 0 || time - _scrolls[^1].Time > CoastStaleMs || scrollInertia?.Invoke() != true) return;
+        var strength = inertia?.Invoke() ?? 0;
+        if (_scrolls.Count == 0 || time - _scrolls[^1].Time > CoastStaleMs || strength <= 0) return;
+        // Distance coasted is speed times this, so strength scales it directly.
+        _coastDecayMs = CoastDecayMs * strength;
         var elapsed = _scrolls.Sum(s => s.Elapsed);
         if (elapsed <= 0) return;
         _coastX = _scrolls.Sum(s => s.Dx) / elapsed;
@@ -349,7 +353,7 @@ public sealed class GestureRecognizer(Func<bool> tapToClick, Func<bool>? scrollI
     private void Coast(long time)
     {
         _out.Add(new Scroll(_coastX * CoastStepMs, _coastY * CoastStepMs));
-        var decay = Math.Exp(-CoastStepMs / CoastDecayMs);
+        var decay = Math.Exp(-CoastStepMs / _coastDecayMs);
         _coastX *= decay;
         _coastY *= decay;
         _coastAt = double.Hypot(_coastX, _coastY) >= CoastStopDpPerMs ? time + CoastStepMs : null;
