@@ -44,6 +44,8 @@ public sealed class GestureRecognizer(Func<bool> tapToClick, Func<double>? inert
     private MouseButton _waitingButton;
     private readonly List<InputAction> _waitingMoves = new();
     private bool _wheelTurning;
+    // Fingers it takes to turn the wheel: three, or two after a two-finger scroll dropped to one.
+    private int _wheelFingers;
     private HashSet<int> _wheelIds = new();
     private HashSet<int> _down = new(), _landed = new();
     private readonly List<(long Time, long Elapsed, double Dx, double Dy)> _scrolls = new();
@@ -247,6 +249,7 @@ public sealed class GestureRecognizer(Func<bool> tapToClick, Func<double>? inert
     {
         _mode = fingers.Count switch { 2 => Mode.TwoUndecided, 3 => Mode.Wheel, 4 => Mode.Four, _ => Mode.Done };
         _wheelTurning = false;
+        _wheelFingers = 3;
         _scrolls.Clear();
         _wheelIds = fingers.Select(f => f.Id).ToHashSet();
         Rebase(fingers);
@@ -268,6 +271,15 @@ public sealed class GestureRecognizer(Func<bool> tapToClick, Func<double>? inert
         {
             if (_mode == Mode.Zooming) _out.Add(new ZoomEnd());
             if (fingers.Count > 2) EnterMulti(fingers);
+            else if (_mode == Mode.Scrolling)
+            {
+                // The finger left behind can go straight on to steer, or be rejoined to scroll on.
+                _mode = Mode.Wheel;
+                _wheelFingers = 2;
+                _wheelTurning = true;
+                _pointer = null;
+                TurnWheel(fingers);
+            }
             else _mode = Mode.Done;
             return;
         }
@@ -313,7 +325,7 @@ public sealed class GestureRecognizer(Func<bool> tapToClick, Func<double>? inert
         }
         _pointer = null;
         var ids = fingers.Select(f => f.Id).ToHashSet();
-        if (fingers.Count < 3 || !ids.SetEquals(_wheelIds))
+        if (fingers.Count < _wheelFingers || !ids.SetEquals(_wheelIds))
         {
             _wheelIds = ids;
             Rebase(fingers);

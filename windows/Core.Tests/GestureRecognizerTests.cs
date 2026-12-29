@@ -199,6 +199,37 @@ public class GestureRecognizerTests
         Expect();
     }
 
+    /// <summary>Two fingers scroll down once, leaving finger 1 at (100, 150) and finger 2 at (160, 150).</summary>
+    private void ScrolledOnce()
+    {
+        At(0, F(1, 100), F(2, 160)); At(16, F(1, 100, 130), F(2, 160, 130)); At(32, F(1, 100, 150), F(2, 160, 150));
+        _out.Clear();
+    }
+
+    [Fact] public void LiftingOneFingerAfterScrollingLetsTheOtherSteer()
+    {
+        ScrolledOnce();
+        At(48, F(2, 160, 150)); At(64, F(2, 162, 151));
+        Expect();
+        At(80, F(2, 190, 150)); At(96, F(2, 200, 150)); At(112); Tick(600);
+        Expect(new Move(10, 0));
+    }
+
+    [Fact] public void PuttingTheSecondFingerBackBeforeSteeringScrollsAgain()
+    {
+        ScrolledOnce();
+        At(48, F(2, 160, 150)); At(64, F(1, 100, 150), F(2, 160, 150)); At(80, F(1, 100, 170), F(2, 160, 170));
+        Expect(new Scroll(0, 20));
+    }
+
+    [Fact] public void ASecondFingerClicksOnceTheOneLeftIsSteering()
+    {
+        ScrolledOnce();
+        At(48, F(2, 160, 150)); At(64, F(2, 200, 150));
+        At(80, F(2, 200, 150), F(3, 60)); Tick(200);
+        Expect(Down(Left));
+    }
+
     [Fact] public void FourFingerSwipeFiresOnce()
     {
         At(0, F(1, 100, 400), F(2, 160, 400), F(3, 220, 400), F(4, 280, 400));
